@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         The West – porovnanie posilňovačov
 // @namespace    https://github.com/jurajgallusads-stack/the-west-import
-// @version      1.3.0
+// @version      1.3.1
 // @description  Porovná všetky posilňovače (jedlo, nápoje, tinktúry, výrobky remesiel…) podľa zvoleného účinku: energia, zdravie, motivácia, XP, šťastie, rýchlosť, schopnosti… Ukáže hodnotu pre tvoju postavu, cenu, zárobok z energie, hodiny a energiu na zber surovín pri hodinových prácach a návratnosť výroby.
 // @match        https://*.the-west.cz/game.php*
 // @match        https://*.the-west.sk/game.php*
@@ -468,21 +468,22 @@
   let cdSnap = null; let lastUse = 0; let lastUseId = null;
   const baseId = id => { const n = Number(id); return n >= 1000 ? Math.floor(n / 1000) * 1000 : n; };
   function markUse(id) { lastUse = Date.now(); const n = Number(id); lastUseId = Number.isFinite(n) && n > 0 ? baseId(n) : null; }
-  // Dĺžka sa uloží iba pre predmet, ktorý si práve použil (jeho koniec cooldownu = teraz + celá dĺžka).
+  // Cooldown je spoločný: po použití predmetu hra posunie koniec cooldownu všetkým predmetom na teraz + dĺžka
+  // použitého predmetu. Dĺžka sa preto uloží iba k predmetu, ktorý si použil (ak ho už v batohu nemáš, z iných kusov).
   function scanCooldowns() {
     const map = game.Bag?.itemCooldown;
     if (!map) return;
-    const now = serverNow(); const snap = {}; let learned = null;
+    const now = serverNow(); const snap = {}; let best = 0;
+    const fresh = cdSnap && lastUseId !== null && Date.now() - lastUse < 20000;
     for (const [id, end] of Object.entries(map)) {
       const e = Number(end) || 0; snap[id] = e;
-      if (!cdSnap || lastUseId === null || baseId(id) !== lastUseId || Date.now() - lastUse > 20000) continue;
-      if (e > (cdSnap[id] || 0) + 30) {
-        const left = e * 1000 - now;
-        if (left > 30000) { learned = learned || cdLearned(); learned[lastUseId] = Math.round(left / 60000) * 60; lastUseId = null; }
-      }
+      if (fresh && e > (cdSnap[id] || 0) + 30) best = Math.max(best, e * 1000 - now);
     }
     cdSnap = snap;
-    if (learned) { GM_setValue('cdlearn2', learned); if (isOpen()) render(); }
+    if (best > 30000) {
+      const learned = cdLearned(); learned[lastUseId] = Math.round(best / 60000) * 60; lastUseId = null;
+      GM_setValue('cdlearn2', learned); if (isOpen()) render();
+    }
   }
   function watchCooldowns() {
     scanCooldowns(); // prvý stav sa iba zapamätá (bežiace cooldowny nemajú celú dĺžku)
@@ -514,6 +515,7 @@
     const A = game.Ajax; const original = A?.[name];
     if (typeof original !== 'function' || original[MARK]) return;
     const wrapped = function (win, mode, params, callback, ...rest) {
+      if (win === 'itemuse' && params && params.item_id) { try { markUse(params.item_id); setTimeout(scanCooldowns, 1500); setTimeout(scanCooldowns, 4000); } catch { /* nič */ } }
       if (win === 'work' && mode === 'index' && typeof callback === 'function') {
         const inner = callback;
         callback = expose(function (json, ...args) {
@@ -845,7 +847,7 @@
       !instant && { k: 'dur', h: 'Trvanie', title: 'Doba trvania alebo počet použití', val: r => r.hours ?? r.uses ?? null, cell: r => (r.hours ? fmtH(r.hours) : r.uses ? fmt(r.uses) + '× použitie' : dash) },
       { k: 'me', h: 'Pre mňa', title: en ? `Energia pre tvoju postavu (max. ${maxEnergy()}), nad maximum sa nedoplní` : t === 'health' ? `Životy pre tvoju postavu (max. ${maxHP()})` : instant ? 'Hodnota účinku' : 'Účinok × trvanie v hodinách (alebo × počet použití), aby sa dali porovnať krátke silné a dlhé slabšie bonusy',
         val: r => r.m.v, cell: r => `<b>${fmtA(r.m.v)}</b> ${esc(r.m.unit)}` },
-      { k: 'cd', h: 'Cooldown', def: 1, title: 'Čas, kým sa dá ten istý predmet použiť znova. Klikni na hodnotu a nastav ju ručne. ✋ = nastavené ručne, 👁 = zistené pri tvojom použití v hre, bez značky = z údajov hry.',
+      { k: 'cd', h: 'Cooldown', def: 1, title: 'Spoločný cooldown: po použití tohto predmetu nejde použiť žiadny posilňovač po tento čas. Klikni na hodnotu a nastav ju ručne. ✋ = nastavené ručne, 👁 = zistené pri tvojom použití v hre, bez značky = z údajov hry.',
         val: r => (r.cd.none ? 0 : r.cd.h), cell: cdCell },
       en && { k: 'spend', h: 'Vyminieš za', def: -1, title: `Za ako dlho minieš energiu z 1 kusu pri ${fmt(st.burn)} energie za hodinu`, val: r => r.cyc?.spend ?? null, cell: r => (r.cyc ? fmtH(r.cyc.spend) : dash) },
       en && { k: 'idle', h: 'Čakanie', def: 1, title: 'Koľko po minutí energie čakáš, kým skončí cooldown a môžeš použiť ďalší kus. Počas čakania nemôžeš pracovať. 0 = cooldown skončí skôr, než energiu minieš, teda akoby ho nemal.',
@@ -903,7 +905,7 @@
     const inter = p.inter.length ? `<div style="margin-top:6px"><b>Medziprodukty:</b> ${p.inter.map(x => `${esc(itemName(x.id))} ${fmt(x.craft)}×${x.have ? ` <span class="mut">(${fmt(x.have)} v batohu)</span>` : ''}`).join(', ')}</div>` : '';
     const sum = `<b>Spolu na ${fmt(p.qty)} ks:</b> ${fmtH(p.hours)} zberu = ${fmt(p.energy)} energie${p.buy ? `, nákup ${money(p.buy)}` : ''}${p.unavailable ? `, <span class="bad">${p.unavailable} nedostupných surovín</span>` : ''}.`;
     const all = `<div style="margin-top:6px"><b>Všetky účinky:</b> ${esc([...r.eff.map(x => x.text), r.hours ? 'Doba: ' + fmtH(r.hours) : '', r.uses ? 'Použití: ' + r.uses : '', ...r.notes].filter(Boolean).join(' · '))}</div>`;
-    const cdTxt = r.cd.none ? 'bez cooldownu' : r.cd.h ? `cooldown ${fmtH(r.cd.h)} → najviac ${fmt(24 / r.cd.h, r.cd.h > 24 ? 2 : 0)}× za deň` : 'má cooldown neznámej dĺžky';
+    const cdTxt = r.cd.none ? 'bez cooldownu' : r.cd.h ? `spoločný cooldown ${fmtH(r.cd.h)} (blokuje všetky posilňovače) → najviac ${fmt(24 / r.cd.h, r.cd.h > 24 ? 2 : 0)}× za deň` : 'má cooldown neznámej dĺžky';
     const cycTxt = r.cyc ? ` · energiu z 1 kusu vyminieš za ${fmtH(r.cyc.spend)} (${fmt(st.burn)} / h)${r.cyc.idle === 0 ? ' → <span class="good">cooldown nevadí, ďalší kus použiješ hneď</span>' : r.cyc.idle ? ` → <span class="bad">potom ${fmtH(r.cyc.idle)} čakáš</span>, pracuješ ${fmt(Math.round(r.cyc.util * 100))} % času` : ''}` : '';
     const recipe = `<b>Použitie:</b> ${cdTxt}${cycTxt}${r.recipe.block ? ` · <b>výroba:</b> recept iba 1× za ${fmtH(r.recipe.block)}` : ''}<br><b>Recept:</b> ${esc(profName(r.recipe.prof))}, úroveň ${fmt(r.recipe.lvl)}${r.recipe.prof === Number(game.Character?.professionId) ? ' <span class="good">(tvoje remeslo)</span>' : ''} · <span class="mut">nálezka: ${data?.ts ? 'tvoja z ' + new Date(data.ts).toLocaleString('sk-SK') : 'základná šanca a level (obnov údaje o prácach)'}</span>`;
     return `<tr class="det"><td colspan="${ncols}">${recipe}<br>${sum}
@@ -977,7 +979,7 @@
     q('note').innerHTML = [
       '<b>Ako sa počíta:</b> „Pre mňa“ = energia a zdravie v bodoch pre tvoju postavu (percento z maxima, nad maximum sa nedoplní); dočasné bonusy = hodnota × trvanie v hodinách (napr. +20 % na 4 h = 80 %·h), pri rýchlosti × počet použití.',
       `Zber surovín ako remeselná kalkulačka: iba obyčajné 1-hodinové práce (${ENERGY_PER_HOUR} energie za hodinu), isté kusy pri šanci aspoň 100 % (alebo priemer, ak je zapnutý), pod 100 % priemer, strieborné práce sa nerátajú. Nálezka platí pre oblečenie, v ktorom bola zmeraná (📏). Medziprodukty sa vyrobia zo surovín. Suroviny, ktoré sa nedajú nájsť prácou, sa rátajú za cenu u obchodníka.`,
-      '<b>Cooldown:</b> dĺžku si skript zistí sám, keď predmet v hre použiješ (👁), alebo ju zadáš kliknutím na hodnotu (✋). 📦 = z údajov predmetu, „bez?“ = hra pri predmete cooldown neuvádza. Pri energii cooldown vadí, iba ak energiu z kusu minieš skôr, než skončí: „Vyminieš za“ = energia / rýchlosť míňania (15 s práce = 240 / h), „Čakanie“ = cooldown − čas na minutie (počas neho nemôžeš pracovať), „Energia / h nonstop“ = energia / max(cooldown, čas na minutie). Prirodzená regenerácia energie počas čakania sa neráta. Pri ostatných účinkoch „Nonstop / h“ = účinok za hodinu pri používaní hneď po cooldowne. „len nonstop“ skryje všetko, pri čom by si čakal. ⏳ pri remesle = recept sa dá vyrobiť iba raz za uvedený čas.',
+      '<b>Cooldown je spoločný pre všetky posilňovače:</b> po použití jedného čakáš na všetky, takže striedanie rôznych predmetov nepomôže; dĺžku určuje použitý predmet. Dĺžku si skript zistí sám, keď predmet v hre použiješ (👁), alebo ju zadáš kliknutím na hodnotu (✋). 📦 = z údajov predmetu, „bez?“ = hra pri predmete cooldown neuvádza. Pri energii cooldown vadí, iba ak energiu z kusu minieš skôr, než skončí: „Vyminieš za“ = energia / rýchlosť míňania (15 s práce = 240 / h), „Čakanie“ = cooldown − čas na minutie (počas neho nemôžeš pracovať), „Energia / h nonstop“ = energia / max(cooldown, čas na minutie). Prirodzená regenerácia energie počas čakania sa neráta. Pri ostatných účinkoch „Nonstop / h“ = účinok za hodinu pri používaní hneď po cooldowne. „len nonstop“ skryje všetko, pri čom by si čakal. ⏳ pri remesle = recept sa dá vyrobiť iba raz za uvedený čas.',
       '„$ z účinku“ ako skript „oplatí sa kúpiť“: energia sa minie na 15 s práce, každá zníži motiváciu práce o 1 % a vždy sa vyberie najlepšie platená; pracovná motivácia = % × 0,25 × odmena najlepšej práce. Rátajú sa iba peniaze (bez XP a produktov).',
       'Ceny na trhu sa nesťahujú (pozri skript „oplatí sa kúpiť“ priamo na trhu). Na herný server ide najviac jedna požiadavka, a to iba po kliknutí na Obnoviť údaje o prácach.'
     ].join('<br>');
