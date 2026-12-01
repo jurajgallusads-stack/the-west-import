@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         The West – porovnanie posilňovačov
 // @namespace    https://github.com/jurajgallusads-stack/the-west-import
-// @version      1.1.0
+// @version      1.2.0
 // @description  Porovná všetky posilňovače (jedlo, nápoje, tinktúry, výrobky remesiel…) podľa zvoleného účinku: energia, zdravie, motivácia, XP, šťastie, rýchlosť, schopnosti… Ukáže hodnotu pre tvoju postavu, cenu, zárobok z energie, hodiny a energiu na zber surovín pri hodinových prácach a návratnosť výroby.
 // @match        https://*.the-west.cz/game.php*
 // @match        https://*.the-west.sk/game.php*
@@ -533,6 +533,19 @@
     return any ? total : null;
   }
 
+  // Opakované používanie toho istého predmetu: energiu míňaš rýchlosťou burn (energie za hodinu práce).
+  // spend = za ako dlho energiu z 1 kusu vyminieš, idle = koľko potom čakáš na koniec cooldownu (nemôžeš pracovať),
+  // perHour = energia za hodinu reálneho času, util = podiel času, keď pracuješ.
+  function energyCycle(pts, cd, burn) {
+    if (!(pts > 0) || !(burn > 0)) return null;
+    const spend = pts / burn;
+    if (cd.unknown || (!cd.none && !(cd.h > 0))) return { spend, idle: null, cycle: null, perHour: null, util: null };
+    const c = cd.none ? 0 : cd.h;
+    const cycle = Math.max(c, spend);
+    const idle = Math.max(0, c - spend);
+    return { spend, idle: idle < 1 / 3600 ? 0 : idle, cycle, perHour: pts / cycle, util: spend / cycle };
+  }
+
   function rowsFor(t, opts) {
     const data = jobsData(); const bag = bagReader(); const L = level();
     const rows = [];
@@ -545,15 +558,18 @@
       if (opts.prof === 'mine' && (!r.recipe || r.recipe.prof !== Number(game.Character?.professionId))) continue;
       if (opts.q && !M.norm(r.name).includes(M.norm(opts.q))) continue;
       const cd = cooldownOf(r);
-      if (opts.nonstop && !cd.none) continue;
       const m = forMe(r, e, t);
       // Nonstop: koľko účinku za hodinu, keď ho použiješ vždy, keď to cooldown dovolí (bez cooldownu bez obmedzenia).
       const nonstop = cd.none ? Infinity : cd.h > 0 ? m.v / cd.h : null;
+      // Energia: cooldown vadí, iba ak energiu z jedného kusu vyminieš skôr, než skončí. Cyklus = max(cooldown, čas na minutie).
+      const cyc = t === 'energy' ? energyCycle(m.v, cd, opts.burn) : null;
+      if (opts.nonstop && (t === 'energy' ? !(cyc && cyc.idle === 0) : !cd.none)) continue;
       const plan = r.recipe ? M.craftPlan(r.id, opts.batch, opts.useBag ? bag : null, data, L) : null;
       const per = plan ? { hours: plan.hours / plan.qty, energy: plan.energy / plan.qty, buy: plan.buy / plan.qty } : null;
       const val = moneyValue(r, data);
       rows.push({
-        ...r, e, m, owned, tags, plan, per, val, cd, nonstop, cdLeft: cooldownLeft(r.id),
+        ...r, e, m, owned, tags, plan, per, val, cd, nonstop, cyc, cdLeft: cooldownLeft(r.id),
+        moneyNonstop: cyc && cyc.cycle > 0 && val !== null ? val / cyc.cycle : null,
         unitPrice: r.shop !== null && m.v > 0 ? r.shop / m.v : null,
         net: t === 'energy' && per && !plan.unavailable ? m.v - per.energy : null,
         roi: t === 'energy' && per && per.energy > 0 && !plan.unavailable ? m.v / per.energy : null,
@@ -573,11 +589,11 @@
   const TAG = { inv: '🎒', craft: '⚒', shop: '🏪', event: '🎉', special: '🏆' };
   const saved = GM_getValue('state', {});
   const st = {
-    attr: saved.attr || 'energy', q: '', batch: saved.batch || 10, useBag: !!saved.useBag, prof: saved.prof || 'all', nonstop: !!saved.nonstop,
+    attr: saved.attr || 'energy', q: '', batch: saved.batch || 10, useBag: !!saved.useBag, prof: saved.prof || 'all', nonstop: !!saved.nonstop, burn: saved.burn || 240,
     src: { inv: true, craft: true, shop: true, event: true, special: true, ...(saved.src || {}) },
     sort: saved.sort || { k: 'me', dir: -1 }, open: new Set()
   };
-  const save = () => GM_setValue('state', { attr: st.attr, batch: st.batch, useBag: st.useBag, prof: st.prof, nonstop: st.nonstop, src: st.src, sort: st.sort });
+  const save = () => GM_setValue('state', { attr: st.attr, batch: st.batch, useBag: st.useBag, prof: st.prof, nonstop: st.nonstop, burn: st.burn, src: st.src, sort: st.sort });
 
   const CDN = () => String(game.Game?.cdnURL || 'https://westcz.innogamescdn.com').replace(/\/$/, '');
   function installCss() {
@@ -700,7 +716,8 @@
   <div class="tb">
     <label>Účinok <select id="twpb-attr">${attrOptions()}</select></label>
     <label>Hľadať <input type="text" id="twpb-q" placeholder="názov posilňovača…"></label>
-    <label title="Skryje všetko, čo má cooldown (aj neznámej dĺžky), aby sa dalo dopĺňať bez čakania"><input type="checkbox" id="twpb-nonstop" ${st.nonstop ? 'checked' : ''}> len bez cooldownu (dopĺňať nonstop)</label>
+    <label title="Energia: skryje predmety, pri ktorých energiu vyminieš skôr, než skončí cooldown (musel by si čakať). Ostatné účinky: skryje všetko s cooldownom."><input type="checkbox" id="twpb-nonstop" ${st.nonstop ? 'checked' : ''}> len nonstop (bez čakania na cooldown)</label>
+    <label id="twpb-burnw" title="Ako rýchlo míňaš energiu, keď pracuješ bez prestávky. 15 s práce = 1 energia, teda 240 za hodinu; 1 h práce = 12 za hodinu.">Míňam energiu <select id="twpb-burnsel"><option value="240">15 s práce – 240 / h</option><option value="12">1 h práce – 12 / h</option><option value="c">vlastné…</option></select><input type="number" id="twpb-burn" min="1" max="2000" value="${st.burn}" title="energie za hodinu"> / h</label>
     <span class="srcf"><b style="color:#5b3a12">Zobraziť:</b>${Object.entries(SRC).map(([k, n]) => `<label title="${esc(SRC_T[k])}"><input type="checkbox" data-src="${k}" ${st.src[k] ? 'checked' : ''}> ${n}</label>`).join('')}</span>
   </div>
   <div class="tb">
@@ -736,6 +753,10 @@
     q('batch').onchange = e => { st.batch = Math.max(1, Math.min(1000, Math.floor(+e.target.value) || 1)); e.target.value = st.batch; save(); render(); };
     q('bag').onchange = e => { st.useBag = e.target.checked; save(); render(); };
     q('nonstop').onchange = e => { st.nonstop = e.target.checked; save(); render(); };
+    const syncBurn = () => { const s = q('burnsel'); s.value = String(st.burn) === '240' || String(st.burn) === '12' ? String(st.burn) : 'c'; q('burn').hidden = s.value !== 'c'; };
+    syncBurn();
+    q('burnsel').onchange = e => { if (e.target.value !== 'c') st.burn = +e.target.value; q('burn').value = st.burn; q('burn').hidden = e.target.value !== 'c'; save(); render(); };
+    q('burn').onchange = e => { st.burn = Math.max(1, Math.min(2000, +e.target.value || 240)); e.target.value = st.burn; save(); render(); };
     q('refresh').onclick = () => refreshJobs();
     q('table').onclick = e => {
       const th = e.target.closest('th[data-k]');
@@ -764,7 +785,15 @@
         val: r => r.m.v, cell: r => `<b>${fmtA(r.m.v)}</b> ${esc(r.m.unit)}` },
       { k: 'cd', h: 'Cooldown', def: 1, title: 'Čas, kým sa dá ten istý predmet použiť znova. Klikni na hodnotu a nastav ju ručne. ✋ = nastavené ručne, 👁 = zistené pri tvojom použití v hre, bez značky = z údajov hry.',
         val: r => (r.cd.none ? 0 : r.cd.h), cell: cdCell },
-      { k: 'ns', h: 'Nonstop / h', title: '„Pre mňa“ za hodinu, keď predmet použiješ vždy hneď, ako to cooldown dovolí. Bez cooldownu = bez obmedzenia (∞), predmet s cooldownom ťa brzdí.',
+      en && { k: 'spend', h: 'Vyminieš za', def: -1, title: `Za ako dlho minieš energiu z 1 kusu pri ${fmt(st.burn)} energie za hodinu`, val: r => r.cyc?.spend ?? null, cell: r => (r.cyc ? fmtH(r.cyc.spend) : dash) },
+      en && { k: 'idle', h: 'Čakanie', def: 1, title: 'Koľko po minutí energie čakáš, kým skončí cooldown a môžeš použiť ďalší kus. Počas čakania nemôžeš pracovať. 0 = cooldown skončí skôr, než energiu minieš, teda akoby ho nemal.',
+        val: r => r.cyc?.idle ?? null, cell: r => (!r.cyc || r.cyc.idle === null ? '<span class="mut" title="neznámy cooldown – použi predmet v hre alebo ho zadaj">?</span>' : r.cyc.idle === 0 ? '<span class="good">✓ žiadne</span>' : `<span class="bad">${fmtH(r.cyc.idle)}</span>`) },
+      en && { k: 'util', h: 'Pracuješ', title: 'Podiel času, keď pri opakovanom používaní tohto predmetu pracuješ (zvyšok čakáš na cooldown)', val: r => r.cyc?.util ?? null,
+        cell: r => (r.cyc?.util == null ? dash : `<span class="${r.cyc.util >= 0.999 ? 'good' : 'bad'}">${fmt(Math.round(r.cyc.util * 100))} %</span>`) },
+      en && { k: 'enh', h: 'Energia / h nonstop', title: `Energia za hodinu reálneho času pri opakovanom používaní: energia z kusu / max(cooldown, čas na minutie). Najviac ${fmt(st.burn)} / h (toľko stihneš minúť).`,
+        val: r => r.cyc?.perHour ?? null, cell: r => (r.cyc?.perHour == null ? dash : `<b>${fmtA(r.cyc.perHour)}</b> <small class="mut">/ h</small>`) },
+      en && { k: 'mnh', h: '$ / h nonstop', title: '„$ z účinku“ / dĺžka cyklu: koľko zarobíš za hodinu, keď ho používaš stále dokola', val: r => r.moneyNonstop, cell: r => n(r.moneyNonstop, money) },
+      !en && { k: 'ns', h: 'Nonstop / h', title: '„Pre mňa“ za hodinu, keď predmet použiješ vždy hneď, ako to cooldown dovolí. Bez cooldownu = bez obmedzenia (∞), predmet s cooldownom ťa brzdí.',
         val: r => r.nonstop, cell: r => (r.nonstop === Infinity ? '<span class="good" title="bez cooldownu">∞</span>' : r.nonstop === null ? '<span class="mut">?</span>' : `${fmtA(r.nonstop)} <small class="mut">/ h</small>`) },
       showMoney && { k: 'val', h: '$ z účinku', title: 'Koľko zarobíš na 15 s prácach z energie (simulácia, motivácia klesá o 1 % za prácu) a z pracovnej motivácie (1 % = 1 práca za plnú odmenu namiesto 75 %). Ako skript „oplatí sa kúpiť“.', val: r => r.val, cell: r => n(r.val, money) },
       { k: 'own', h: 'Mám', title: 'Počet kusov v batohu', val: r => r.owned, cell: r => (r.owned === null ? '<span class="mut">?</span>' : r.owned ? `<b>${fmt(r.owned)}</b>` : dash) },
@@ -813,7 +842,8 @@
     const sum = `<b>Spolu na ${fmt(p.qty)} ks:</b> ${fmtH(p.hours)} zberu = ${fmt(p.energy)} energie${p.buy ? `, nákup ${money(p.buy)}` : ''}${p.unavailable ? `, <span class="bad">${p.unavailable} nedostupných surovín</span>` : ''}.`;
     const all = `<div style="margin-top:6px"><b>Všetky účinky:</b> ${esc([...r.eff.map(x => x.text), r.hours ? 'Doba: ' + fmtH(r.hours) : '', r.uses ? 'Použití: ' + r.uses : '', ...r.notes].filter(Boolean).join(' · '))}</div>`;
     const cdTxt = r.cd.none ? 'bez cooldownu' : r.cd.h ? `cooldown ${fmtH(r.cd.h)} → najviac ${fmt(24 / r.cd.h, r.cd.h > 24 ? 2 : 0)}× za deň` : 'má cooldown neznámej dĺžky';
-    const recipe = `<b>Použitie:</b> ${cdTxt}${r.recipe.block ? ` · <b>výroba:</b> recept iba 1× za ${fmtH(r.recipe.block)}` : ''}<br><b>Recept:</b> ${esc(profName(r.recipe.prof))}, úroveň ${fmt(r.recipe.lvl)}${r.recipe.prof === Number(game.Character?.professionId) ? ' <span class="good">(tvoje remeslo)</span>' : ''} · <span class="mut">nálezka: ${data?.ts ? 'tvoja z ' + new Date(data.ts).toLocaleString('sk-SK') : 'základná šanca a level (obnov údaje o prácach)'}</span>`;
+    const cycTxt = r.cyc ? ` · energiu z 1 kusu vyminieš za ${fmtH(r.cyc.spend)} (${fmt(st.burn)} / h)${r.cyc.idle === 0 ? ' → <span class="good">cooldown nevadí, ďalší kus použiješ hneď</span>' : r.cyc.idle ? ` → <span class="bad">potom ${fmtH(r.cyc.idle)} čakáš</span>, pracuješ ${fmt(Math.round(r.cyc.util * 100))} % času` : ''}` : '';
+    const recipe = `<b>Použitie:</b> ${cdTxt}${cycTxt}${r.recipe.block ? ` · <b>výroba:</b> recept iba 1× za ${fmtH(r.recipe.block)}` : ''}<br><b>Recept:</b> ${esc(profName(r.recipe.prof))}, úroveň ${fmt(r.recipe.lvl)}${r.recipe.prof === Number(game.Character?.professionId) ? ' <span class="good">(tvoje remeslo)</span>' : ''} · <span class="mut">nálezka: ${data?.ts ? 'tvoja z ' + new Date(data.ts).toLocaleString('sk-SK') : 'základná šanca a level (obnov údaje o prácach)'}</span>`;
     return `<tr class="det"><td colspan="${ncols}">${recipe}<br>${sum}
 <table><thead><tr><th>Surovina</th><th>Potrebné</th><th>V batohu</th><th>Chýba</th><th>Najlepšia práca</th><th>Šanca (1 h)</th><th>Hodiny / nákup</th></tr></thead><tbody>${rawRows}</tbody></table>${inter}${all}</td></tr>`;
   }
@@ -832,6 +862,7 @@
     // stav
     const bag = bagReader();
     const oneE = data?.pays?.length ? energyMoney(Math.min(maxEnergy(), 100), data) / Math.min(maxEnergy(), 100) : null;
+    q('burnw').hidden = t !== 'energy';
     q('stat').innerHTML = [
       `<span>Max. energia <b>${fmt(maxEnergy())}</b></span>`, `<span>Max. zdravie <b>${fmt(maxHP())}</b></span>`,
       `<span>1 energia na 15 s prácach ≈ <b>${oneE === null ? '?' : money(oneE)}</b></span>`,
@@ -855,17 +886,21 @@
     q('bt').innerHTML = `Najlepšie – ${esc(info.name)} <small>${rows.length} posilňovačov podľa filtrov</small>`;
     const u = r => `${fmtA(r.m.v)} ${esc(r.m.unit)}`;
     const crafted = rows.filter(r => r.perHour !== null);
-    const free = rows.filter(r => r.cd.none);
+    const en = t === 'energy';
+    // Energia: „bez čakania“ = cooldown skončí skôr, než energiu z kusu minieš. Ostatné účinky: bez cooldownu.
+    const free = rows.filter(r => (en ? r.cyc && r.cyc.idle === 0 : r.cd.none));
+    const cdInfo = r => (en && r.cyc ? (r.cyc.idle === 0 ? ` · vyminieš za ${fmtH(r.cyc.spend)}, cooldown nevadí` : r.cyc.idle ? ` · potom čakáš ${fmtH(r.cyc.idle)}` : ' · cooldown neznámy') : r.cd.none ? '' : r.cd.h ? ` · cooldown ${fmtH(r.cd.h)}` : ' · má cooldown');
     const boxes = [
-      ['Najsilnejší', maxBy(rows, r => r.m.v), r => u(r) + (r.cd.none ? '' : r.cd.h ? ` · cooldown ${fmtH(r.cd.h)}` : ' · má cooldown')],
-      ['Najsilnejší bez cooldownu (nonstop)', maxBy(free, r => r.m.v), r => u(r) + (r.shop !== null ? ` · ${money(r.shop)} v obchode` : '') + (r.roi !== null && r.roi !== undefined ? ` · návratnosť ${fmt(r.roi, 2)}×` : '')],
-      ['Najefektívnejšia výroba bez cooldownu', maxBy(free.filter(r => r.perHour !== null), r => r.perHour), r => `${fmtA(r.perHour)} ${esc(r.m.unit)} za 1 h zberu · ${fmtH(r.per.hours)} zberu na kus${r.recipe?.block ? ` · ⏳ recept 1× / ${fmtH(r.recipe.block)}` : ''}`],
+      ['Najsilnejší', maxBy(rows, r => r.m.v), r => u(r) + cdInfo(r)],
+      en && ['Najviac energie za hodinu nonstop', maxBy(rows, r => r.cyc?.perHour), r => `${fmtA(r.cyc.perHour)} energie / h · pracuješ ${fmt(Math.round(r.cyc.util * 100))} % času${r.moneyNonstop !== null ? ` · ${money(r.moneyNonstop)} / h` : ''}`],
+      [en ? 'Najsilnejší bez čakania' : 'Najsilnejší bez cooldownu', maxBy(free, r => r.m.v), r => u(r) + cdInfo(r) + (r.shop !== null ? ` · ${money(r.shop)} v obchode` : '')],
+      [en ? 'Najefektívnejšia výroba bez čakania' : 'Najefektívnejšia výroba bez cooldownu', maxBy(free.filter(r => r.perHour !== null), r => r.perHour), r => `${fmtA(r.perHour)} ${esc(r.m.unit)} za 1 h zberu · ${fmtH(r.per.hours)} zberu na kus${r.roi != null ? ` · návratnosť ${fmt(r.roi, 2)}×` : ''}${r.recipe?.block ? ` · ⏳ recept 1× / ${fmtH(r.recipe.block)}` : ''}`],
       ['Najlepší, čo máš v batohu', maxBy(rows.filter(r => r.owned > 0), r => r.m.v), r => `${u(r)} · máš ${fmt(r.owned)} ks`],
       ['Najlacnejší účinok v obchode', minBy(rows, r => r.unitPrice), r => `${money(r.shop)} za kus · ${t === 'health' ? fmtA(r.unitPrice * 100) + ' $ za 100 HP' : fmtA(r.unitPrice) + ' $ za ' + (t === 'energy' ? '1 energiu' : esc(r.m.short || 'jednotku'))}`],
       ['Najefektívnejšia výroba (za 1 h zberu)', maxBy(crafted, r => r.perHour), r => `${fmtA(r.perHour)} ${esc(r.m.unit)} za 1 h zberu · ${fmtH(r.per.hours)} zberu na kus${t === 'energy' && r.roi !== null ? ` · návratnosť ${fmt(r.roi, 2)}×` : ''}`]
     ];
     if (t === 'energy' || t === 'work_motivation') boxes.push(['Najviac $ za hodinu zberu', maxBy(rows.filter(r => r.moneyPerHour !== null), r => r.moneyPerHour), r => `${money(r.moneyPerHour)} / h · $ z účinku ${money(r.val)}`]);
-    q('best').innerHTML = boxes.map(([label, r, f]) => bestBox(label, r, r ? f(r) : '')).join('');
+    q('best').innerHTML = boxes.filter(Boolean).map(([label, r, f]) => bestBox(label, r, r ? f(r) : '')).join('');
     // tabuľka
     if (!rows.length) { q('table').innerHTML = '<div class="empty">Žiadny posilňovač pre tieto filtre.</div>'; q('note').innerHTML = ''; return; }
     const head = '<tr>' + cols.map(c => `<th data-k="${c.k}" data-def="${c.def || -1}" class="${c.l ? 'l' : ''}" ${st.sort.k === c.k ? `data-dir="${st.sort.dir}"` : ''} title="${esc(c.title || '')}">${esc(c.h)}</th>`).join('') + '</tr>';
@@ -875,7 +910,7 @@
     q('note').innerHTML = [
       '<b>Ako sa počíta:</b> „Pre mňa“ = energia a zdravie v bodoch pre tvoju postavu (percento z maxima, nad maximum sa nedoplní); dočasné bonusy = hodnota × trvanie v hodinách (napr. +20 % na 4 h = 80 %·h), pri rýchlosti × počet použití.',
       `Zber surovín ako remeselná kalkulačka: iba obyčajné 1-hodinové práce (${ENERGY_PER_HOUR} energie za hodinu), isté kusy pri šanci aspoň 100 %, pod 100 % priemer, strieborné práce sa nerátajú. Medziprodukty sa vyrobia zo surovín. Suroviny, ktoré sa nedajú nájsť prácou, sa rátajú za cenu u obchodníka.`,
-      '<b>Cooldown:</b> dĺžku si skript zistí sám, keď predmet v hre použiješ (👁), alebo ju zadáš kliknutím na hodnotu (✋). „bez?“ = hra pri predmete cooldown neuvádza. „Nonstop / h“ = účinok za hodinu pri používaní hneď po skončení cooldownu; zaškrtni „len bez cooldownu“, ak chceš dopĺňať bez čakania. ⏳ pri remesle = recept sa dá vyrobiť iba raz za uvedený čas.',
+      '<b>Cooldown:</b> dĺžku si skript zistí sám, keď predmet v hre použiješ (👁), alebo ju zadáš kliknutím na hodnotu (✋). „bez?“ = hra pri predmete cooldown neuvádza. Pri energii cooldown vadí, iba ak energiu z kusu minieš skôr, než skončí: „Vyminieš za“ = energia / rýchlosť míňania (15 s práce = 240 / h), „Čakanie“ = cooldown − čas na minutie (počas neho nemôžeš pracovať), „Energia / h nonstop“ = energia / max(cooldown, čas na minutie). Prirodzená regenerácia energie počas čakania sa neráta. Pri ostatných účinkoch „Nonstop / h“ = účinok za hodinu pri používaní hneď po cooldowne. „len nonstop“ skryje všetko, pri čom by si čakal. ⏳ pri remesle = recept sa dá vyrobiť iba raz za uvedený čas.',
       '„$ z účinku“ ako skript „oplatí sa kúpiť“: energia sa minie na 15 s práce, každá zníži motiváciu práce o 1 % a vždy sa vyberie najlepšie platená; pracovná motivácia = % × 0,25 × odmena najlepšej práce. Rátajú sa iba peniaze (bez XP a produktov).',
       'Ceny na trhu sa nesťahujú (pozri skript „oplatí sa kúpiť“ priamo na trhu). Na herný server ide najviac jedna požiadavka, a to iba po kliknutí na Obnoviť údaje o prácach.'
     ].join('<br>');
