@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         The West – porovnanie posilňovačov
 // @namespace    https://github.com/jurajgallusads-stack/the-west-import
-// @version      1.2.0
+// @version      1.3.0
 // @description  Porovná všetky posilňovače (jedlo, nápoje, tinktúry, výrobky remesiel…) podľa zvoleného účinku: energia, zdravie, motivácia, XP, šťastie, rýchlosť, schopnosti… Ukáže hodnotu pre tvoju postavu, cenu, zárobok z energie, hodiny a energiu na zber surovín pri hodinových prácach a návratnosť výroby.
 // @match        https://*.the-west.cz/game.php*
 // @match        https://*.the-west.sk/game.php*
@@ -142,11 +142,12 @@
 
     // Cooldown z údajov predmetu: príznak has_cooldown a dĺžka (sekundy) v poli predmetu alebo v texte účinku.
     function staticCooldown(it, fx) {
-      const sec = [it?.cooldown, it?.use_cooldown, it?.cooldown_time, it?.blocktime].map(Number).find(v => Number.isFinite(v) && v > 0 && v < 400 * 86400);
-      const hours = sec ? sec / 3600 : fx?.cdText || null;
       const has = it?.has_cooldown === true || it?.has_cooldown === 1 || it?.has_cooldown === '1' ? true
         : it?.has_cooldown === false || it?.has_cooldown === 0 || it?.has_cooldown === '0' ? false : null;
-      return { has: hours ? true : has, hours };
+      // Číselné pole berieme iba pri predmetoch, ktoré hra označí has_cooldown (inak môže ísť o všeobecnú hodnotu).
+      const sec = has === true ? [it?.use_cooldown, it?.cooldown_time, it?.cooldown].map(Number).find(v => Number.isFinite(v) && v > 0 && v < 400 * 86400) : null;
+      const hours = sec ? sec / 3600 : fx?.cdText || null;
+      return { has: fx?.cdText ? true : has, hours };
     }
 
     // ---------- Recepty (z údajov, ktoré má hra načítané) ----------
@@ -187,7 +188,11 @@
     // Šanca na produkt pri 1-hodinovej práci (%). Uložená nálezka, inak základná šanca a level (ako kalkulačka).
     function rateFor(job, itemId, store, level) {
       const s = store?.rates?.[`${job.id}|${itemId}`];
-      if (s) return { rate: s[1] === 'L' ? 0 : Number(s[0]) || 0, access: s[1], saved: true };
+      if (s) {
+        // Práca bola pri meraní zamknutá levelom, teraz už je dostupná: použije sa zmeraná šanca.
+        const open = s[1] !== 'L' || (level >= job.level && Number(s[0]) > 0);
+        return { rate: open ? Number(s[0]) || 0 : 0, access: open && s[1] === 'L' ? 'V' : s[1], saved: true };
+      }
       const access = level >= job.level ? 'V' : 'L';
       return { rate: access === 'L' ? 0 : job.base, access, saved: false };
     }
@@ -201,9 +206,11 @@
       return { job: low, ...rateFor(low, itemId, store, level) };
     }
     // Hodiny = počet 1-hodinových prác; pri šanci aspoň 100 % iba isté kusy, pod 100 % priemer.
-    function hoursFor(missing, rate) {
+    // avg = true: priemer (napr. 187 % = 1,87 ks za hodinu) namiesto istých kusov.
+    function hoursFor(missing, rate, avg = false) {
       if (!(rate > 0)) return null;
       if (missing <= 0) return 0;
+      if (avg) return missing / (rate / 100);
       const sure = Math.floor(rate / 100);
       return sure >= 1 ? Math.ceil(missing / sure) : missing / (rate / 100);
     }
@@ -218,7 +225,7 @@
 
     // Plán výroby qty kusov: medziprodukty z batoha sa použijú prednostne, suroviny sa zbierajú prácou
     // alebo kupujú u obchodníka, ak sa prácou nedajú nájsť.
-    function craftPlan(id, qty, bag, store, level) {
+    function craftPlan(id, qty, bag, store, level, avg = false) {
       if (!recipeOf(id)) return null;
       const demand = new Map();
       const add = (k, n) => demand.set(k, (demand.get(k) || 0) + n);
@@ -248,7 +255,7 @@
         const missing = Math.max(0, need - have);
         const job = bestJob(k, store, level);
         let h = null; let cost = null; let price = null;
-        if (job && job.rate > 0) { h = hoursFor(missing, job.rate); hours += h; }
+        if (job && job.rate > 0) { h = hoursFor(missing, job.rate, avg); hours += h; }
         else {
           price = shopPrice(k);
           if (price !== null) { cost = price * missing; buy += cost; }
@@ -376,21 +383,58 @@
     }
     return rates;
   }
-  function capture(rawJobs) {
-    if (!charKey() || !rawJobs) return false;
+  // Zber produktov z oblečenia, ktoré máš práve na sebe (kalkulačka hry, vrátane set bonusov), v %.
+  function wornDrop() {
+    try {
+      const W = game.Wear?.wear; const BX = game.west?.item?.BonusExtractor;
+      if (!W || !BX) return null;
+      const ch = { level: level() }; let drop = 0; const cnt = {};
+      const add = x => { if (x && x.key === 'drop') drop += Number(x.value) || 0; };
+      for (const sl of Object.keys(W)) {
+        const it = W[sl]?.obj; if (!it) continue;
+        const bx = new BX(ch, it.item_level || 0);
+        for (const e of it.bonus?.item || []) add(bx.getExportValue(e));
+        if (it.set) cnt[it.set] = (cnt[it.set] || 0) + 1;
+      }
+      const bx0 = new BX(ch, 0);
+      for (const k in cnt) for (const e of game.west.storage?.ItemSetManager?.get?.(k)?.getMergedStages?.(cnt[k]) || []) add(bx0.getExportValue(e));
+      return Math.round(drop * 1000) / 10;
+    } catch { return null; }
+  }
+
+  // Zárobky (15 s) sa obnovia vždy. Nálezka (1 h) závisí od oblečenia, preto:
+  // - „Zmerať nálezku“ ju uloží z toho, čo máš na sebe, a uzamkne (meraj v zberateľskom sete);
+  // - pri bežnom otvorení okna Práce sa uzamknutá nálezka prepíše iba oblečením s vyšším zberom produktov
+  //   a doplnia sa len práce, ktoré v nej ešte nie sú (napr. nové po leveli).
+  function capture(rawJobs, measure = false) {
+    if (!charKey() || !rawJobs) return null;
     const pays = paysFromRaw(rawJobs);
     const fresh = ratesFromRaw(rawJobs);
-    if (!pays.length && !Object.keys(fresh).length) return false;
+    if (!pays.length && !Object.keys(fresh).length) return null;
     const old = loadStore() || {};
-    // Slabšia sada oblečenia neprepíše vyššiu uloženú nálezku pri dostupnej práci (ako kalkulačka).
-    const rates = { ...(old.rates || {}) };
-    for (const [k, [rate, access]] of Object.entries(fresh)) {
-      const prev = rates[k];
-      rates[k] = access !== 'L' && prev && prev[0] > rate ? [prev[0], access] : [rate, access];
+    const drop = wornDrop();
+    let rates = { ...(old.rates || {}) };
+    let meta = { locked: !!old.locked, ratesTs: old.ratesTs || null, ratesDrop: old.ratesDrop ?? null };
+    let result = 'kept';
+    const better = old.locked && drop !== null && old.ratesDrop !== null && old.ratesDrop !== undefined && drop > old.ratesDrop + 0.05;
+    if (measure || better) {
+      for (const [k, v] of Object.entries(fresh)) rates[k] = v;
+      meta = { locked: true, ratesTs: Date.now(), ratesDrop: drop };
+      result = measure ? 'measured' : 'better';
+    } else if (old.locked) {
+      for (const [k, v] of Object.entries(fresh)) if (!rates[k]) rates[k] = v;
+    } else {
+      // ešte nezmeraná: drží sa najvyššia šanca, akú kedy videl (ako remeselná kalkulačka)
+      for (const [k, [rate, access]] of Object.entries(fresh)) {
+        const prev = rates[k];
+        rates[k] = access !== 'L' && prev && prev[0] > rate ? [prev[0], access] : [rate, access];
+      }
+      meta.ratesTs = Date.now(); meta.ratesDrop = Math.max(drop ?? 0, old.ratesDrop ?? 0); result = 'max';
     }
-    GM_setValue(storeKey(), { ts: Date.now(), level: level(), pays: pays.length ? pays : (old.pays || []), rates });
+    if (!Object.keys(fresh).length) rates = old.rates || {};
+    GM_setValue(storeKey(), { ...old, ts: Date.now(), level: level(), pays: pays.length ? pays : (old.pays || []), rates, ...meta });
     if (isOpen()) render();
-    return true;
+    return result;
   }
   function jobsData() {
     const s = loadStore();
@@ -403,7 +447,8 @@
   // Poradie: ručne nastavený > zistený pri použití v hre > z údajov predmetu. Ukladá sa v sekundách podľa item_id.
   const serverNow = () => { try { return new game.ServerDate().getTime(); } catch { return Date.now(); } };
   const cdManual = () => GM_getValue('cdmanual', {});
-  const cdLearned = () => GM_getValue('cdlearn', {});
+  // v1.3: nový kľúč – staršie zistené hodnoty mohli patriť inému predmetu (pri použití jedného sa menil cooldown viacerých)
+  const cdLearned = () => GM_getValue('cdlearn2', {});
   function cooldownOf(r) {
     const man = cdManual()[r.id];
     if (man !== undefined && man !== null) return man > 0 ? { h: man / 3600, src: 'manual' } : { h: 0, none: true, src: 'manual' };
@@ -420,32 +465,38 @@
     try { const end = Number(game.Bag?.itemCooldown?.[id]) || 0; const left = end * 1000 - serverNow(); return left > 0 ? left / 3600000 : 0; } catch { return 0; }
   }
   // Zistenie dĺžky: po použití predmetu hra nastaví koniec cooldownu = teraz + celá dĺžka.
-  let cdSnap = null; let lastUse = 0;
+  let cdSnap = null; let lastUse = 0; let lastUseId = null;
+  const baseId = id => { const n = Number(id); return n >= 1000 ? Math.floor(n / 1000) * 1000 : n; };
+  function markUse(id) { lastUse = Date.now(); const n = Number(id); lastUseId = Number.isFinite(n) && n > 0 ? baseId(n) : null; }
+  // Dĺžka sa uloží iba pre predmet, ktorý si práve použil (jeho koniec cooldownu = teraz + celá dĺžka).
   function scanCooldowns() {
     const map = game.Bag?.itemCooldown;
     if (!map) return;
     const now = serverNow(); const snap = {}; let learned = null;
     for (const [id, end] of Object.entries(map)) {
       const e = Number(end) || 0; snap[id] = e;
-      if (cdSnap && Date.now() - lastUse < 20000 && e > (cdSnap[id] || 0) + 30) {
+      if (!cdSnap || lastUseId === null || baseId(id) !== lastUseId || Date.now() - lastUse > 20000) continue;
+      if (e > (cdSnap[id] || 0) + 30) {
         const left = e * 1000 - now;
-        if (left > 30000) { learned = learned || cdLearned(); learned[id] = Math.round(left / 60000) * 60; }
+        if (left > 30000) { learned = learned || cdLearned(); learned[lastUseId] = Math.round(left / 60000) * 60; lastUseId = null; }
       }
     }
     cdSnap = snap;
-    if (learned) { GM_setValue('cdlearn', learned); if (isOpen()) render(); }
+    if (learned) { GM_setValue('cdlearn2', learned); if (isOpen()) render(); }
   }
   function watchCooldowns() {
     scanCooldowns(); // prvý stav sa iba zapamätá (bežiace cooldowny nemajú celú dĺžku)
     try {
-      game.EventHandler?.listen?.('item_used', expose(() => { lastUse = Date.now(); setTimeout(scanCooldowns, 400); }));
+      const IU = game.ItemUse; const orig = IU?.use;
+      if (typeof orig === 'function' && !orig[MARK]) {
+        const w = expose(function (itemId, ...a) { markUse(itemId); setTimeout(scanCooldowns, 1500); setTimeout(scanCooldowns, 4000); return orig.call(this, itemId, ...a); });
+        w[MARK] = true; IU.use = w;
+      }
+    } catch { /* nič */ }
+    try {
+      game.EventHandler?.listen?.('item_used', expose((id) => { if (Number(id) > 0) markUse(id); else lastUse = Date.now(); setTimeout(scanCooldowns, 400); }));
       game.EventHandler?.listen?.(['cooldown_changed', 'inventory_changed'], expose(() => { setTimeout(scanCooldowns, 400); }));
     } catch { /* bez udalostí */ }
-    // záloha, ak udalosť nepríde s názvom: použitie predmetu ide cez ItemUse.use
-    try {
-      const IU = game.ItemUse; const orig = IU?.use;
-      if (typeof orig === 'function' && !orig[MARK]) { const w = expose(function (...a) { lastUse = Date.now(); setTimeout(scanCooldowns, 1500); return orig.apply(this, a); }); w[MARK] = true; IU.use = w; }
-    } catch { /* nič */ }
     setInterval(scanCooldowns, 15000);
   }
   function setCooldownManually(r) {
@@ -466,7 +517,7 @@
       if (win === 'work' && mode === 'index' && typeof callback === 'function') {
         const inner = callback;
         callback = expose(function (json, ...args) {
-          try { if (json && !json.error && json.jobs) capture(json.jobs); } catch (e) { console.warn('[TW posilňovače]', e); }
+          try { if (!refreshing && json && !json.error && json.jobs) capture(json.jobs); } catch (e) { console.warn('[TW posilňovače]', e); }
           return inner.call(this, json, ...args);
         });
       }
@@ -476,7 +527,7 @@
   }
 
   let refreshing = false; let cooldown = 0;
-  async function refreshJobs() {
+  async function refreshJobs(measure = false) {
     if (refreshing || Date.now() < cooldown) return;
     const { Ajax, JobsWindow } = game;
     if (!Ajax?.remoteCallMode || !charKey()) { setMsg('Počkaj, kým sa načíta herný svet.', true); return; }
@@ -489,9 +540,11 @@
           call?.fail?.(() => { clearTimeout(timer); reject(new Error('fail')); });
         } catch (e) { clearTimeout(timer); reject(e); }
       });
-      // Odpoveď už uložil zachytávač; pre istotu ešte raz (keby obal nebol napojený).
-      capture(work.jobs);
-      setMsg('Zárobky z prác a nálezka sú obnovené.');
+      const res = capture(work.jobs, measure);
+      const d = wornDrop();
+      setMsg(measure ? `Nálezka je zmeraná a uzamknutá (zber produktov z oblečenia ${d === null ? '?' : '+' + fmt(d, 1) + ' %'}). Zárobky z prác sú obnovené.`
+        : res === 'better' ? 'Máš na sebe lepší zberateľský set: nálezka je prepísaná. Zárobky z prác sú obnovené.'
+          : 'Zárobky z prác sú obnovené. Nálezka ostala uložená.');
     } catch (e) {
       console.warn('[TW posilňovače] obnovenie', e);
       setMsg('Obnovenie zlyhalo, ostávajú posledné uložené údaje.', true);
@@ -564,7 +617,7 @@
       // Energia: cooldown vadí, iba ak energiu z jedného kusu vyminieš skôr, než skončí. Cyklus = max(cooldown, čas na minutie).
       const cyc = t === 'energy' ? energyCycle(m.v, cd, opts.burn) : null;
       if (opts.nonstop && (t === 'energy' ? !(cyc && cyc.idle === 0) : !cd.none)) continue;
-      const plan = r.recipe ? M.craftPlan(r.id, opts.batch, opts.useBag ? bag : null, data, L) : null;
+      const plan = r.recipe ? M.craftPlan(r.id, opts.batch, opts.useBag ? bag : null, data, L, opts.avg) : null;
       const per = plan ? { hours: plan.hours / plan.qty, energy: plan.energy / plan.qty, buy: plan.buy / plan.qty } : null;
       const val = moneyValue(r, data);
       rows.push({
@@ -589,11 +642,11 @@
   const TAG = { inv: '🎒', craft: '⚒', shop: '🏪', event: '🎉', special: '🏆' };
   const saved = GM_getValue('state', {});
   const st = {
-    attr: saved.attr || 'energy', q: '', batch: saved.batch || 10, useBag: !!saved.useBag, prof: saved.prof || 'all', nonstop: !!saved.nonstop, burn: saved.burn || 240,
+    attr: saved.attr || 'energy', q: '', batch: saved.batch || 10, useBag: !!saved.useBag, prof: saved.prof || 'all', nonstop: !!saved.nonstop, avg: !!saved.avg, burn: saved.burn || 240,
     src: { inv: true, craft: true, shop: true, event: true, special: true, ...(saved.src || {}) },
     sort: saved.sort || { k: 'me', dir: -1 }, open: new Set()
   };
-  const save = () => GM_setValue('state', { attr: st.attr, batch: st.batch, useBag: st.useBag, prof: st.prof, nonstop: st.nonstop, burn: st.burn, src: st.src, sort: st.sort });
+  const save = () => GM_setValue('state', { attr: st.attr, batch: st.batch, useBag: st.useBag, prof: st.prof, nonstop: st.nonstop, avg: st.avg, burn: st.burn, src: st.src, sort: st.sort });
 
   const CDN = () => String(game.Game?.cdnURL || 'https://westcz.innogamescdn.com').replace(/\/$/, '');
   function installCss() {
@@ -723,9 +776,11 @@
   <div class="tb">
     <label title="Výrobky remesiel: všetky alebo len tie, ktoré vyrába tvoje remeslo">Remeslo <select id="twpb-prof"><option value="all" ${st.prof === 'all' ? 'selected' : ''}>všetky (aj kúpené a eventové)</option><option value="mine" ${st.prof === 'mine' ? 'selected' : ''}>len výrobky môjho remesla</option></select></label>
     <label title="Zber sa počíta pre toľko kusov naraz a delí sa na 1 kus. Pri malej dávke sa isté kusy zaokrúhľujú nahor, preto je 1 ks drahší.">Dávka na výrobu <input type="number" id="twpb-batch" min="1" max="1000" value="${st.batch}"> ks</label>
+    <label title="Vypnuté (ako remeselná kalkulačka): pri šanci nad 100 % sa rátajú iba isté kusy, napr. 187 % = 1 ks za hodinu. Zapnuté: priemer, 187 % = 1,87 ks za hodinu."><input type="checkbox" id="twpb-avg" ${st.avg ? 'checked' : ''}> priemer namiesto istých kusov</label>
     <label title="Suroviny a medziprodukty, ktoré už máš v batohu, sa nezbierajú"><input type="checkbox" id="twpb-bag" ${st.useBag ? 'checked' : ''}> odpočítať suroviny z môjho batoha</label>
     <span class="grow"></span>
-    <button class="btn" id="twpb-refresh" title="Pošle jednu požiadavku (okno Práce): zárobky za 15 s práce a tvoja nálezka pri hodinových prácach">↻ Obnoviť údaje o prácach</button>
+    <button class="btn" id="twpb-refresh" title="Jedna požiadavka (okno Práce): zárobky za 15 s práce. Uloženú nálezku nezmení (iba ak máš na sebe set s vyšším zberom produktov).">↻ Obnoviť zárobky</button>
+    <button class="btn" id="twpb-measure" title="Najprv si obleč zberateľský set (najvyšší zber produktov). Jedna požiadavka: nálezka pri hodinových prácach sa uloží z toho, čo máš na sebe, a ostane, aj keď sa prezlečieš.">📏 Zmerať nálezku</button>
   </div>
   <div class="stat" id="twpb-stat" style="margin-top:8px"></div>
   <div class="msg" id="twpb-msg"></div>
@@ -752,12 +807,19 @@
     q('prof').onchange = e => { st.prof = e.target.value; save(); render(); };
     q('batch').onchange = e => { st.batch = Math.max(1, Math.min(1000, Math.floor(+e.target.value) || 1)); e.target.value = st.batch; save(); render(); };
     q('bag').onchange = e => { st.useBag = e.target.checked; save(); render(); };
+    q('avg').onchange = e => { st.avg = e.target.checked; save(); render(); };
     q('nonstop').onchange = e => { st.nonstop = e.target.checked; save(); render(); };
     const syncBurn = () => { const s = q('burnsel'); s.value = String(st.burn) === '240' || String(st.burn) === '12' ? String(st.burn) : 'c'; q('burn').hidden = s.value !== 'c'; };
     syncBurn();
     q('burnsel').onchange = e => { if (e.target.value !== 'c') st.burn = +e.target.value; q('burn').value = st.burn; q('burn').hidden = e.target.value !== 'c'; save(); render(); };
     q('burn').onchange = e => { st.burn = Math.max(1, Math.min(2000, +e.target.value || 240)); e.target.value = st.burn; save(); render(); };
-    q('refresh').onclick = () => refreshJobs();
+    q('refresh').onclick = () => refreshJobs(false);
+    q('measure').onclick = () => {
+      const d = wornDrop(); const old = loadStore();
+      if (old?.locked && d !== null && old.ratesDrop != null && d + 0.05 < old.ratesDrop
+        && !window.confirm(`Máš na sebe zber produktov +${fmt(d, 1)} %, uložená nálezka je z oblečenia s +${fmt(old.ratesDrop, 1)} %. Naozaj ju prepísať horšou?`)) return;
+      refreshJobs(true);
+    };
     q('table').onclick = e => {
       const th = e.target.closest('th[data-k]');
       if (th) { const k = th.dataset.k; st.sort = st.sort.k === k ? { k, dir: -st.sort.dir } : { k, dir: Number(th.dataset.def) || -1 }; save(); render(); return; }
@@ -814,7 +876,7 @@
 
   function cdCell(r) {
     const c = r.cd;
-    const mark = { manual: ' <small title="nastavené ručne">✋</small>', learned: ' <small title="zistené pri tvojom použití v hre">👁</small>' }[c.src] || '';
+    const mark = { manual: ' <small title="nastavené ručne">✋</small>', learned: ' <small title="zistené pri tvojom použití v hre">👁</small>', game: c.h ? ' <small title="z údajov predmetu v hre">📦</small>' : '' }[c.src] || '';
     const main = c.none ? `<span class="good">${c.src === 'assumed' ? 'bez?' : 'bez'}</span>` : c.unknown ? '<span class="bad" title="Hra hovorí, že má cooldown, ale dĺžku nepozná. Použi ho raz v hre alebo klikni a zadaj ju.">áno, ?</span>' : `<span class="bad">${fmtH(c.h)}</span>`;
     const left = r.cdLeft > 0 ? `<br><small class="mut" title="tvoj kus je práve v cooldowne">znova o ${fmtH(r.cdLeft)}</small>` : '';
     return `<span class="cdset" data-id="${r.id}" style="cursor:pointer" title="Klikni a nastav cooldown ručne">${main}${mark}</span>${left}`;
@@ -834,7 +896,7 @@
     const rawRows = raws.map(x => {
       const j = x.job;
       const jobTxt = j ? `${esc(j.job.name)} <span class="mut">(lvl ${j.job.level}${j.saved ? '' : ', základná šanca'})</span>` : '<span class="mut">nedá sa nájsť prácou</span>';
-      const chance = j && j.rate > 0 ? (j.rate >= 100 ? `${Math.floor(j.rate / 100)} isté ks/h` : `${fmt(j.rate, 1)} %`) : j ? '<span class="bad">nedostupná</span>' : '–';
+      const chance = j && j.rate > 0 ? `${fmt(j.rate, 0)} %${j.rate >= 100 ? ` <span class="mut">(${st.avg ? fmt(j.rate / 100, 2) + ' ks/h priemer' : Math.floor(j.rate / 100) + ' isté ks/h'})</span>` : ''}` : j ? '<span class="bad">nedostupná</span>' : '–';
       const extra = x.hours !== null ? fmtH(x.hours) : x.cost !== null ? `kúpiť: ${money(x.cost)} <span class="mut">(${money(x.price)}/ks)</span>` : x.missing ? '<span class="bad">nedá sa získať</span>' : '–';
       return `<tr><td>${itemImg(x.id) ? `<img class="ic sm" src="${esc(itemImg(x.id))}" data-iid="${x.id}" alt=""> ` : ''}${esc(itemName(x.id))}</td><td class="n">${fmt(x.need)}</td><td class="n">${fmt(x.have)}</td><td class="n">${fmt(x.missing)}</td><td>${jobTxt}</td><td>${chance}</td><td class="n">${extra}</td></tr>`;
     }).join('');
@@ -866,7 +928,12 @@
     q('stat').innerHTML = [
       `<span>Max. energia <b>${fmt(maxEnergy())}</b></span>`, `<span>Max. zdravie <b>${fmt(maxHP())}</b></span>`,
       `<span>1 energia na 15 s prácach ≈ <b>${oneE === null ? '?' : money(oneE)}</b></span>`,
-      `<span>Údaje o prácach: <b>${data?.ts ? new Date(data.ts).toLocaleString('sk-SK') : data?.pays?.length ? 'z tejto relácie' : 'žiadne – klikni Obnoviť alebo otvor okno Práce'}</b>${data?.ts && Date.now() - data.ts > 7 * 864e5 ? ' <span class="warn">staršie ako 7 dní</span>' : ''}</span>`,
+      `<span>Zárobky z prác: <b>${data?.ts ? new Date(data.ts).toLocaleString('sk-SK') : data?.pays?.length ? 'z tejto relácie' : 'žiadne – klikni Obnoviť zárobky alebo otvor okno Práce'}</b>${data?.ts && Date.now() - data.ts > 7 * 864e5 ? ' <span class="warn">staršie ako 7 dní</span>' : ''}</span>`,
+      (() => { const d = wornDrop();
+        const now = d === null ? '' : ` · teraz máš na sebe +${fmt(d, 1)} %`;
+        if (data?.locked) return `<span>Nálezka: <b>🔒 zmeraná ${new Date(data.ratesTs).toLocaleString('sk-SK')}${data.ratesDrop != null ? `, zber produktov +${fmt(data.ratesDrop, 1)} %` : ''}</b>${now}${d !== null && data.ratesDrop != null && d > data.ratesDrop + 0.05 ? ' <span class="warn">máš na sebe lepší set – klikni Zmerať</span>' : ''}</span>`;
+        if (data?.rates && Object.keys(data.rates).length) return `<span>Nálezka: <b>nezmeraná v zberateľskom sete</b> <span class="warn">obleč zberateľský set a klikni 📏 Zmerať nálezku</span>${now}</span>`;
+        return `<span>Nálezka: <b>základná šanca a level</b> <span class="warn">obleč zberateľský set a klikni 📏 Zmerať nálezku</span>${now}</span>`; })(),
       `<span>Batoh: <b>${bag ? 'načítaný' : 'nenačítaný – otvor v hre inventár'}</b></span>`
     ].join('');
     const rows = rowsFor(t, st);
@@ -909,8 +976,8 @@
     bindPops(W);
     q('note').innerHTML = [
       '<b>Ako sa počíta:</b> „Pre mňa“ = energia a zdravie v bodoch pre tvoju postavu (percento z maxima, nad maximum sa nedoplní); dočasné bonusy = hodnota × trvanie v hodinách (napr. +20 % na 4 h = 80 %·h), pri rýchlosti × počet použití.',
-      `Zber surovín ako remeselná kalkulačka: iba obyčajné 1-hodinové práce (${ENERGY_PER_HOUR} energie za hodinu), isté kusy pri šanci aspoň 100 %, pod 100 % priemer, strieborné práce sa nerátajú. Medziprodukty sa vyrobia zo surovín. Suroviny, ktoré sa nedajú nájsť prácou, sa rátajú za cenu u obchodníka.`,
-      '<b>Cooldown:</b> dĺžku si skript zistí sám, keď predmet v hre použiješ (👁), alebo ju zadáš kliknutím na hodnotu (✋). „bez?“ = hra pri predmete cooldown neuvádza. Pri energii cooldown vadí, iba ak energiu z kusu minieš skôr, než skončí: „Vyminieš za“ = energia / rýchlosť míňania (15 s práce = 240 / h), „Čakanie“ = cooldown − čas na minutie (počas neho nemôžeš pracovať), „Energia / h nonstop“ = energia / max(cooldown, čas na minutie). Prirodzená regenerácia energie počas čakania sa neráta. Pri ostatných účinkoch „Nonstop / h“ = účinok za hodinu pri používaní hneď po cooldowne. „len nonstop“ skryje všetko, pri čom by si čakal. ⏳ pri remesle = recept sa dá vyrobiť iba raz za uvedený čas.',
+      `Zber surovín ako remeselná kalkulačka: iba obyčajné 1-hodinové práce (${ENERGY_PER_HOUR} energie za hodinu), isté kusy pri šanci aspoň 100 % (alebo priemer, ak je zapnutý), pod 100 % priemer, strieborné práce sa nerátajú. Nálezka platí pre oblečenie, v ktorom bola zmeraná (📏). Medziprodukty sa vyrobia zo surovín. Suroviny, ktoré sa nedajú nájsť prácou, sa rátajú za cenu u obchodníka.`,
+      '<b>Cooldown:</b> dĺžku si skript zistí sám, keď predmet v hre použiješ (👁), alebo ju zadáš kliknutím na hodnotu (✋). 📦 = z údajov predmetu, „bez?“ = hra pri predmete cooldown neuvádza. Pri energii cooldown vadí, iba ak energiu z kusu minieš skôr, než skončí: „Vyminieš za“ = energia / rýchlosť míňania (15 s práce = 240 / h), „Čakanie“ = cooldown − čas na minutie (počas neho nemôžeš pracovať), „Energia / h nonstop“ = energia / max(cooldown, čas na minutie). Prirodzená regenerácia energie počas čakania sa neráta. Pri ostatných účinkoch „Nonstop / h“ = účinok za hodinu pri používaní hneď po cooldowne. „len nonstop“ skryje všetko, pri čom by si čakal. ⏳ pri remesle = recept sa dá vyrobiť iba raz za uvedený čas.',
       '„$ z účinku“ ako skript „oplatí sa kúpiť“: energia sa minie na 15 s práce, každá zníži motiváciu práce o 1 % a vždy sa vyberie najlepšie platená; pracovná motivácia = % × 0,25 × odmena najlepšej práce. Rátajú sa iba peniaze (bez XP a produktov).',
       'Ceny na trhu sa nesťahujú (pozri skript „oplatí sa kúpiť“ priamo na trhu). Na herný server ide najviac jedna požiadavka, a to iba po kliknutí na Obnoviť údaje o prácach.'
     ].join('<br>');
@@ -962,10 +1029,13 @@
       `Údaje o prácach: ${data?.pays?.length || 0} prác, nálezka ${Object.keys(data?.rates || {}).length} záznamov${data?.ts ? ', ' + new Date(data.ts).toLocaleString('sk-SK') : ''}`,
       'Účinky: ' + Object.entries(cnt).filter(([k]) => !k.startsWith('other:')).map(([k, n]) => `${M.typeInfo(k).name} ${n}`).join(', '),
       `Cooldown: has_cooldown pri ${cat.filter(r => r.cdStatic?.has === true).length} predmetoch, dĺžka z hry pri ${cat.filter(r => r.cdStatic?.hours).length}, zistené pri použití ${Object.keys(cdLearned()).length}, ručne ${Object.keys(cdManual()).length}`,
+      'Polia cooldownu (prvé predmety s has_cooldown): ' + cat.filter(r => r.it.has_cooldown).slice(0, 5).map(r => `${r.name}: ` + Object.entries(r.it).filter(([k]) => /cool|block|time|wait/i.test(k)).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(', ')).join(' | '),
+      'Zistené cooldowny: ' + Object.entries(cdLearned()).slice(0, 10).map(([id, sec]) => `${itemName(+id)} ${Math.round(sec / 60)} min`).join(', '),
       `Nerozpoznané texty (${other.size}): ` + [...other.keys()].slice(0, 25).join(' | ')
     ];
     console.log('[TW posilňovače]', lines.join('\n'), cat);
     alert(lines.join('\n'));
   });
+  GM_registerMenuCommand('Posilňovače: vymazať zistené cooldowny', () => { GM_deleteValue('cdlearn2'); if (isOpen()) render(); });
   GM_registerMenuCommand('Posilňovače: vymazať uložené údaje o prácach', () => { if (charKey()) GM_deleteValue(storeKey()); moneyCache.clear(); if (isOpen()) render(); });
 })();
