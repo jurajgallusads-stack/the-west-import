@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         The West – remeselná kalkulačka
 // @namespace    https://github.com/jurajgallusads-stack/the-west-import
-// @version      3.8.0
+// @version      3.8.1
 // @description  Remeselná kalkulačka priamo v hre: suroviny, batoh, vhodné práce, hodiny a energia. Dnešné strieborné práce z mapy s navigáciou. Tím: dobrovoľne zdieľané batohy, ciele a strieborné práce.
 // @match        https://*.the-west.cz/game.php*
 // @match        https://*.the-west.sk/game.php*
@@ -261,7 +261,7 @@
       silverFrom: (mine, team) => `z mojej mapy ${mine} · od tímu ${team}`, silverOld: 'Pre zdieľanie strieborných prác v tíme treba aktualizovať tímový skript na verziu 4.',
       silverJob: 'Práca', silverType: 'Druh', silverGives: 'Suroviny z plánu', silverWay: 'Cesta', silverS: 'strieborná', silverG: 'zlatá',
       silverMap: 'mapa', silverOpen: 'práca', silverMapTitle: 'Posunúť mapu na toto miesto', silverOpenTitle: 'Otvoriť okno práce (ako klik na mape)',
-      silverStar: (job, way) => `Dnes strieborná: ${job}, cesta ${way}. Klik = ukázať na mape.`, silverRate: 'strieborná dnes, nálezka +50 % základnej šance',
+      silverStar: (job, way, gold) => `Dnes ${gold ? 'zlatá' : 'strieborná'}: ${job}, cesta ${way}. Klik = ukázať na mape.`, silverRate: 'strieborná dnes, nálezka +50 % základnej šance',
       silverBy: 'našiel', silverShared: 'Strieborné práce sú zdieľané s tímom.', silverNote: 'Nálezka pri striebornej práci = tvoja nálezka + polovica základnej šance. Mapa a čas cesty sa rátajú v prehliadači, na server nejde nič.'
     },
     cz: {
@@ -301,7 +301,7 @@
       silverFrom: (mine, team) => `z mé mapy ${mine} · od týmu ${team}`, silverOld: 'Pro sdílení stříbrných prací v týmu je třeba aktualizovat týmový skript na verzi 4.',
       silverJob: 'Práce', silverType: 'Druh', silverGives: 'Suroviny z plánu', silverWay: 'Cesta', silverS: 'stříbrná', silverG: 'zlatá',
       silverMap: 'mapa', silverOpen: 'práce', silverMapTitle: 'Posunout mapu na toto místo', silverOpenTitle: 'Otevřít okno práce (jako klik na mapě)',
-      silverStar: (job, way) => `Dnes stříbrná: ${job}, cesta ${way}. Klik = ukázat na mapě.`, silverRate: 'stříbrná dnes, šance +50 % základní šance',
+      silverStar: (job, way, gold) => `Dnes ${gold ? 'zlatá' : 'stříbrná'}: ${job}, cesta ${way}. Klik = ukázat na mapě.`, silverRate: 'stříbrná dnes, šance +50 % základní šance',
       silverBy: 'našel', silverShared: 'Stříbrné práce jsou sdílené s týmem.', silverNote: 'Šance u stříbrné práce = tvoje šance + polovina základní šance. Mapa a čas cesty se počítají v prohlížeči, na server nejde nic.'
     }
   };
@@ -663,7 +663,7 @@
   // aj keď je kalkulačka zatvorená – iba do Google a iba s tímovým skriptom verzie 4.
   function silverTick() {
     const changed = harvestSilver();
-    if (changed && isOpen()) renderResults();
+    if (changed && isOpen()) { renderResults(); renderTeam(); }
     const s = loadSilver();
     if (teamConfig() && !teamBusy && (s.teamVersion || 0) >= 4 && silverPayload() &&
         Date.now() - (s.sharedAt || 0) > SILVER_SHARE_EVERY) {
@@ -948,6 +948,14 @@
       .twc table.comp td.prog .bar { display: inline-block; width: 50%; height: 6px; margin: 0 6px 0 0; vertical-align: middle; }
       .twc table.comp td.prog small { display: inline; vertical-align: middle; }
       .twc .twc-iname { display: inline-flex; align-items: center; }
+      .twc button.twc-silver-ico { position: relative; border: 0; background: none; padding: 0; margin: 0; cursor: pointer; line-height: 0; }
+      .twc button.twc-silver-ico .twc-ico { border-color: #e6ebf0; box-shadow: 0 0 0 1px #6f7c88, 0 0 6px 1px rgba(210, 225, 240, .95), inset 0 0 5px rgba(0, 0, 0, .65); }
+      .twc button.twc-silver-ico.gold .twc-ico { border-color: #f3d36b; box-shadow: 0 0 0 1px #8a6510, 0 0 6px 1px rgba(255, 210, 90, .95), inset 0 0 5px rgba(0, 0, 0, .65); }
+      .twc button.twc-silver-ico i { position: absolute; right: 2px; bottom: -4px; font: bold 12px/1 Arial, sans-serif; font-style: normal; color: #eef2f6; text-shadow: 0 0 2px #000, 0 0 1px #000; }
+      .twc button.twc-silver-ico.gold i { color: #ffd54a; }
+      .twc button.twc-silver-ico:hover .twc-ico { filter: brightness(1.2); }
+      .twc button.twc-silverline { display: block; border: 0; background: none; padding: 0; margin: 1px 0 0; cursor: pointer; font: 10px/11px Arial, sans-serif; color: #56616b; text-decoration: underline; text-align: left; }
+      .twc button.twc-silverline.gold { color: #8a6510; }
       .twc .sum { display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 4px 6px 2px; }
       .twc .sum div { font-size: 13px; }
       .twc .sum b { font: bold 18px Georgia, 'Times New Roman', serif; color: #5b3a12; margin-left: 6px; }
@@ -1414,7 +1422,7 @@
         // ★ = surovina sa dá dnes zbierať na striebornej (zlatej) práci; klik posunie mapu na najbližšie miesto.
         const place = r.missing > 0 ? nearestSilverFor(r.id, r.job.jobId) : null;
         const star = place ? `<button type="button" class="twc-star${place.type === 'g' ? ' gold' : ''}" data-silver-go="${place.x},${place.y}"
-          title="${escapeHtml(T[lang].silverStar(jobName(place.id) || String(place.id), fmtWay(place.way)))}">★</button>` : '';
+          title="${escapeHtml(T[lang].silverStar(jobName(place.id) || String(place.id), fmtWay(place.way), place.type === 'g'))}">★</button>` : '';
         return `<tr class="${cls}">
           <td title="${escapeHtml(jobInfo)}">${ico(r.id)}${escapeHtml(nameOf(r.id))}${star}</td>
           <td class="n">${fmt(r.need)}</td>
@@ -1660,10 +1668,24 @@
       const rawFrac = fullSum ? Math.max(0, 1 - missSum / fullSum) : 1;
       const f = g.target ? rawFrac : 1;
       const hours = rawRows.reduce((a, c) => a + myHoursFor(c.id, c.missing), 0);
+      // Surovina, ktorú sa dá dnes zbierať na striebornej (zlatej) práci: ikona so strieborným rámom a ★,
+      // pod názvom práca a čas cesty. Klik na ikonu alebo prácu posunie mapu na najbližšie miesto.
+      const silverName = (c, isIntermediate) => {
+        const place = !isIntermediate && c.missing > 0
+          ? nearestSilverFor(c.id, ch ? Calc.bestJob(c.id, store, ch.level, silverNow).jobId : null) : null;
+        const name = `<span>${escapeHtml(nameOf(c.id))}</span>`;
+        if (!place) return `<span class="twc-iname">${ico(c.id)}${name}</span>`;
+        const gold = place.type === 'g' ? ' gold' : '';
+        const job = game.JobList?.getJobById?.(place.id)?.name || (DATA.jobs[place.id] ? jobName(place.id) : String(place.id));
+        const title = escapeHtml(T[lang].silverStar(job, fmtWay(place.way), place.type === 'g'));
+        const go = `data-silver-go="${place.x},${place.y}"`;
+        return `<span class="twc-iname"><button type="button" class="twc-silver-ico${gold}" ${go} title="${title}">${ico(c.id)}<i aria-hidden="true">★</i></button>
+          <span>${escapeHtml(nameOf(c.id))}<button type="button" class="twc-silverline${gold}" ${go} title="${title}">★ ${escapeHtml(job)} · ${fmtWay(place.way)}</button></span></span>`;
+      };
       const componentTable = (components, isIntermediate) => {
         const lastColumn = isIntermediate ? 'prof' : hasClaims ? 'claimCol' : '';
         const rows = components.map(c => `<tr class="${c.missing ? '' : 'ok'}">
-          <td><span class="twc-iname">${ico(c.id)}<span>${escapeHtml(nameOf(c.id))}</span></span></td>
+          <td>${silverName(c, isIntermediate)}</td>
           <td class="n">${fmt(c.need)}</td>
           <td class="n"><b>${fmt(c.have)}</b>${who(c.id)}</td>
           <td class="n miss">${c.missing ? fmt(c.missing) : '✓'}</td>
@@ -1974,6 +1996,11 @@
   $('team').addEventListener('click', event => {
     const target = event.target.closest('button');
     if (!target) return;
+    if (target.dataset.silverGo) {
+      const [x, y] = target.dataset.silverGo.split(',').map(Number);
+      showOnMap(x, y);
+      return;
+    }
     if (target.dataset.goalpick) {
       goalItem = target.dataset.goalpick;
       $('goal-name').textContent = nameOf(goalItem);
