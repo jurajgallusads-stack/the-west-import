@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         The West – remeselná kalkulačka
 // @namespace    https://github.com/jurajgallusads-stack/the-west-import
-// @version      3.7.2
-// @description  Remeselná kalkulačka priamo v hre: suroviny, batoh, vhodné práce, hodiny a energia. Tím: dobrovoľne zdieľané batohy a spoločné ciele.
+// @version      3.8.0
+// @description  Remeselná kalkulačka priamo v hre: suroviny, batoh, vhodné práce, hodiny a energia. Dnešné strieborné práce z mapy s navigáciou. Tím: dobrovoľne zdieľané batohy, ciele a strieborné práce.
 // @match        https://*.the-west.cz/game.php*
 // @match        https://*.the-west.sk/game.php*
 // @run-at       document-idle
@@ -33,33 +33,38 @@
   const Calc = (() => {
     const jobLevel = jobId => DATA.jobs[jobId][2];
 
+    // Strieborná (aj zlatá) práca dňa pridá k šanci polovicu základnej šance práce.
+    const FEATURED_BONUS = 0.5;
+
     // Šanca hráča na produkt pri obyčajnej 1-hodinovej práci (v %).
     // Uložená nálezka: prístup L = nedostupná. Bez uloženej nálezky: základná šanca a level.
-    function rateFor(jobId, itemId, store, level) {
-      const saved = store?.rates?.[`${jobId}|${itemId}`];
-      if (saved) {
-        const [rate, access] = saved;
-        return { rate: access === 'L' ? 0 : rate, access, saved: true };
-      }
+    // silver: Map(jobId → 's' | 'g') s dnešnými striebornými a zlatými prácami (voliteľné).
+    function rateFor(jobId, itemId, store, level, silver) {
       const base = DATA.raws[itemId].find(([job]) => job === jobId)[1];
-      const access = level >= jobLevel(jobId) ? 'V' : 'L';
-      return { rate: access === 'L' ? 0 : base, access, saved: false };
+      const saved = store?.rates?.[`${jobId}|${itemId}`];
+      let rate, access;
+      if (saved) [rate, access] = saved;
+      else { rate = base; access = level >= jobLevel(jobId) ? 'V' : 'L'; }
+      if (access === 'L') rate = 0;
+      const featured = rate > 0 ? silver?.get(jobId) || null : null;
+      if (featured) rate += FEATURED_BONUS * base;
+      return { rate, access, saved: !!saved, featured };
     }
 
     // Najlepšia práca pre surovinu: najvyššia šanca, pri zhode prvá v poradí.
-    function bestJob(itemId, store, level) {
+    function bestJob(itemId, store, level, silver) {
       // Položka, ktorá sa nedá nájsť prácou (kupuje sa alebo padá inak).
-      if (!DATA.raws[itemId]?.length) return { jobId: null, rate: 0, access: 'X', saved: false };
+      if (!DATA.raws[itemId]?.length) return { jobId: null, rate: 0, access: 'X', saved: false, featured: null };
       let best = null;
       for (const [jobId] of DATA.raws[itemId]) {
-        const r = { jobId, ...rateFor(jobId, itemId, store, level) };
+        const r = { jobId, ...rateFor(jobId, itemId, store, level, silver) };
         if (!best || r.rate > best.rate) best = r;
       }
       if (best.rate > 0) return best;
       // Nedostupná: ukáž prácu s najnižším levelom.
       const jobId = DATA.raws[itemId].map(([job]) => job)
         .sort((a, b) => jobLevel(a) - jobLevel(b))[0];
-      return { jobId, ...rateFor(jobId, itemId, store, level) };
+      return { jobId, ...rateFor(jobId, itemId, store, level, silver) };
     }
 
     // Hodiny = počet 1-hodinových prác. Pri šanci aspoň 100 % sa rátajú iba isté kusy.
@@ -108,14 +113,14 @@
       return { rawNeed, inter };
     }
 
-    function plan(entries, store, level, bag) {
+    function plan(entries, store, level, bag, silver) {
       const { rawNeed, inter } = explode(entries, bag);
       let hours = 0;
       let unavailable = 0;
       const raws = [...rawNeed].map(([id, need]) => {
         const have = bag ? Math.max(0, Number(bag(id)) || 0) : 0;
         const missing = Math.max(0, need - have);
-        const job = bestJob(id, store, level);
+        const job = bestJob(id, store, level, silver);
         const h = hoursFor(missing, job.rate);
         if (h === null) {
           if (missing > 0) unavailable++;
@@ -133,12 +138,12 @@
     }
 
     // Hodiny na 1 kus bez inventára (na zoradenie výrobkov, ako hárok Výrobky).
-    function perPiece(id, store, level) {
-      const result = plan([{ id, qty: 1 }], store, level, null);
+    function perPiece(id, store, level, silver) {
+      const result = plan([{ id, qty: 1 }], store, level, null, silver);
       return { hours: result.hours, unavailable: result.unavailable };
     }
 
-    return { rateFor, bestJob, hoursFor, plan, perPiece, product, explode };
+    return { rateFor, bestJob, hoursFor, plan, perPiece, product, explode, FEATURED_BONUS };
   })();
 
   // ---------- Všetky recepty z hry (z už načítaných údajov klienta, žiadna požiadavka) ----------
@@ -251,7 +256,13 @@
       goals: 'Spoločné ciele', noGoals: 'Zatiaľ žiadny spoločný cieľ.', item: 'Položka', goalTarget: 'Cieľ', me: 'Ja', sum: 'Spolu',
       addGoal: 'Pridať cieľ', delGoal: 'Zmazať cieľ', goalAdded: 'Cieľ je pridaný.', goalDeleted: 'Cieľ je zmazaný.', myHours: h => `≈ ${h} h pre mňa`, inBagsIgnored: n => `v batohoch ${n} ks (nerátajú sa)`,
       haveTeam: 'V batohu (tím)', claimCol: 'Kto hľadá', claim: 'beriem', unclaim: 'nechám', claimSaved: 'Uložené.', claimsUpdate: 'Pre tlačidlo „beriem“ treba aktualizovať tímový skript na verziu 3.', myPlan: 'Môj plán', pcs: 'ks', doneItems: 'hotové', teamHas: 'Máme', progress: 'Progres', nobodyHas: 'zatiaľ nikto', raws: 'Suroviny', inters: 'Medziprodukty', products: 'Výrobky',
-      goalsNote: 'Počíta sa tvoj batoh a zaškrtnutí hráči. Ciele vidí celý tím.', by: 'zadal'
+      goalsNote: 'Počíta sa tvoj batoh a zaškrtnutí hráči. Ciele vidí celý tím.', by: 'zadal',
+      silverTitle: 'Dnešné strieborné práce', silverNone: 'Zatiaľ žiadne. Pozri sa v hre na mapu – kalkulačka si strieborné a zlaté práce prečíta z toho, čo hra načíta, a pošle ich tímu.',
+      silverFrom: (mine, team) => `z mojej mapy ${mine} · od tímu ${team}`, silverOld: 'Pre zdieľanie strieborných prác v tíme treba aktualizovať tímový skript na verziu 4.',
+      silverJob: 'Práca', silverType: 'Druh', silverGives: 'Suroviny z plánu', silverWay: 'Cesta', silverS: 'strieborná', silverG: 'zlatá',
+      silverMap: 'mapa', silverOpen: 'práca', silverMapTitle: 'Posunúť mapu na toto miesto', silverOpenTitle: 'Otvoriť okno práce (ako klik na mape)',
+      silverStar: (job, way) => `Dnes strieborná: ${job}, cesta ${way}. Klik = ukázať na mape.`, silverRate: 'strieborná dnes, nálezka +50 % základnej šance',
+      silverBy: 'našiel', silverShared: 'Strieborné práce sú zdieľané s tímom.', silverNote: 'Nálezka pri striebornej práci = tvoja nálezka + polovica základnej šance. Mapa a čas cesty sa rátajú v prehliadači, na server nejde nič.'
     },
     cz: {
       title: 'Řemeslná kalkulačka', icon: 'Řemeslná kalkulačka', close: 'Zavřít', minimize: 'Minimalizovat', restore: 'Obnovit okno',
@@ -285,7 +296,13 @@
       goals: 'Společné cíle', noGoals: 'Zatím žádný společný cíl.', item: 'Položka', goalTarget: 'Cíl', me: 'Já', sum: 'Celkem',
       addGoal: 'Přidat cíl', delGoal: 'Smazat cíl', goalAdded: 'Cíl je přidaný.', goalDeleted: 'Cíl je smazaný.', myHours: h => `≈ ${h} h pro mě`, inBagsIgnored: n => `v batozích ${n} ks (nepočítají se)`,
       haveTeam: 'V batohu (tým)', claimCol: 'Kdo hledá', claim: 'beru', unclaim: 'nechám', claimSaved: 'Uloženo.', claimsUpdate: 'Pro tlačítko „beru“ je třeba aktualizovat týmový skript na verzi 3.', myPlan: 'Můj plán', pcs: 'ks', doneItems: 'hotovo', teamHas: 'Máme', progress: 'Postup', nobodyHas: 'zatím nikdo', raws: 'Suroviny', inters: 'Meziprodukty', products: 'Výrobky',
-      goalsNote: 'Počítá se tvůj batoh a zaškrtnutí hráči. Cíle vidí celý tým.', by: 'zadal'
+      goalsNote: 'Počítá se tvůj batoh a zaškrtnutí hráči. Cíle vidí celý tým.', by: 'zadal',
+      silverTitle: 'Dnešní stříbrné práce', silverNone: 'Zatím žádné. Podívej se ve hře na mapu – kalkulačka si stříbrné a zlaté práce přečte z toho, co hra načte, a pošle je týmu.',
+      silverFrom: (mine, team) => `z mé mapy ${mine} · od týmu ${team}`, silverOld: 'Pro sdílení stříbrných prací v týmu je třeba aktualizovat týmový skript na verzi 4.',
+      silverJob: 'Práce', silverType: 'Druh', silverGives: 'Suroviny z plánu', silverWay: 'Cesta', silverS: 'stříbrná', silverG: 'zlatá',
+      silverMap: 'mapa', silverOpen: 'práce', silverMapTitle: 'Posunout mapu na toto místo', silverOpenTitle: 'Otevřít okno práce (jako klik na mapě)',
+      silverStar: (job, way) => `Dnes stříbrná: ${job}, cesta ${way}. Klik = ukázat na mapě.`, silverRate: 'stříbrná dnes, šance +50 % základní šance',
+      silverBy: 'našel', silverShared: 'Stříbrné práce jsou sdílené s týmem.', silverNote: 'Šance u stříbrné práce = tvoje šance + polovina základní šance. Mapa a čas cesty se počítají v prohlížeči, na server nejde nic.'
     }
   };
 
@@ -480,9 +497,12 @@
     teamBusy = true;
     setTeamMessage(t('teamWorking'));
     renderTeam();
+    // Strieborné práce idú v tej istej požiadavke do Google (žiadna ďalšia požiadavka).
+    const silverOut = silverPayload();
     try {
-      const data = await teamRequest(body);
+      const data = await teamRequest({ ...body, day: silverDay(), ...(silverOut ? { silver: silverOut.payload } : {}) });
       GM_setValue(teamCacheKey, { ts: Date.now(), players: data.players || [], goals: data.goals || [], claims: data.claims ?? null });
+      silverFromTeam(data, silverOut);
       setTeamMessage(okText);
     } catch (error) {
       setTeamMessage(error.message || t('teamFail'), true);
@@ -490,6 +510,164 @@
       teamBusy = false;
       renderTeam();
       renderResults();
+    }
+  }
+
+  // ---------- Strieborné a zlaté práce dňa ----------
+  // Zdroj 1: pracoviská, ktoré hra už načítala pri prezeraní mapy (GameMap.JobHandler.Featured).
+  //          Číta sa iba pamäť klienta, na herný server nejde žiadna požiadavka.
+  // Zdroj 2: tím – každý pošle, čo videl, v požiadavke do Google, ktorú kalkulačka posiela aj tak.
+  // Strieborné práce sa menia o polnoci (čas servera, Európa/Praha); údaje platia iba v ten deň.
+  const silverKey = `silver:${world}`;
+  const silverDay = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Prague' }).format(new Date());
+  const silverPlace = (id, x, y) => `${id}_${x}_${y}`;
+  const SILVER_SHARE_EVERY = 10 * 60000;
+  const SILVER_POLL = 30000;
+
+  function loadSilver() {
+    const s = GM_getValue(silverKey, null);
+    if (s && s.day === silverDay()) return s;
+    return { day: silverDay(), own: {}, team: [], sharedHash: '', sharedAt: 0, teamVersion: s?.teamVersion ?? null };
+  }
+  const saveSilver = s => GM_setValue(silverKey, s);
+
+  // Záznamy, ktoré hra mala v pamäti už pred polnocou, patria včerajšku: ignorujú sa,
+  // kým ich hra pri ďalšom načítaní mapy nenahradí novými.
+  const staleFeatured = new WeakSet();
+  let featuredDay = silverDay();
+
+  function harvestSilver() {
+    const F = game.GameMap?.JobHandler?.Featured;
+    if (!F || typeof F !== 'object') return false;
+    const today = silverDay();
+    if (today !== featuredDay) {
+      for (const tile of Object.values(F)) {
+        if (tile && typeof tile === 'object') for (const e of Object.values(tile)) if (e && typeof e === 'object') staleFeatured.add(e);
+      }
+      featuredDay = today;
+    }
+    const s = loadSilver();
+    let changed = false;
+    for (const tile of Object.values(F)) {
+      if (!tile || typeof tile !== 'object') continue;
+      for (const [jid, e] of Object.entries(tile)) {
+        if (!e || typeof e !== 'object' || staleFeatured.has(e)) continue;
+        const id = Number(jid);
+        const x = Number(e.x);
+        const y = Number(e.y);
+        if (!(id > 0) || !Number.isFinite(x) || !Number.isFinite(y)) continue;
+        const type = e.silver ? 's' : 'g';
+        const key = silverPlace(id, x, y);
+        if (s.own[key]?.[3] !== type) {
+          s.own[key] = [id, x, y, type];
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      s.ts = Date.now();
+      saveSilver(s);
+    }
+    return changed;
+  }
+
+  const silverHash = s => Object.keys(s.own).sort().join(',');
+
+  // Čo poslať tímu: iba keď poznám niečo, čo tím ešte nemá (alebo sa to zmenilo).
+  function silverPayload() {
+    const ch = character();
+    const s = loadSilver();
+    const jobs = Object.values(s.own);
+    if (!ch || !jobs.length || (s.teamVersion !== null && s.teamVersion < 4)) return null;
+    const hash = silverHash(s);
+    if (hash === s.sharedHash) return null;
+    return { hash, payload: { day: s.day, jobs, by: ch.name } };
+  }
+
+  // Tímový skript od verzie 4 vracia strieborné práce dňa; staršia verzia pole silver nepozná.
+  function silverFromTeam(data, sent) {
+    const s = loadSilver();
+    s.teamVersion = Number(data.version) || null;
+    if (Array.isArray(data.silver)) {
+      s.team = data.silver
+        .map(r => [Number(r[0]), Number(r[1]), Number(r[2]), r[3] === 'g' ? 'g' : 's', String(r[4] || '')])
+        .filter(([id, x, y]) => id > 0 && Number.isFinite(x) && Number.isFinite(y));
+      if (sent) {
+        s.sharedHash = sent.hash;
+        s.sharedAt = Date.now();
+      }
+    }
+    saveSilver(s);
+  }
+
+  // Všetky dnešné strieborné a zlaté miesta (moje z mapy + od tímu), každé miesto raz.
+  function silverToday() {
+    const s = loadSilver();
+    const places = new Map();
+    for (const [id, x, y, type, by] of s.team) places.set(silverPlace(id, x, y), { id, x, y, type, by, mine: false });
+    for (const [id, x, y, type] of Object.values(s.own)) {
+      places.set(silverPlace(id, x, y), { id, x, y, type, by: '', mine: true });
+    }
+    return [...places.values()];
+  }
+
+  // jobId → 's' alebo 'g' (zlatá má prednosť) pre výpočet nálezky.
+  function silverJobs() {
+    const map = new Map();
+    for (const p of silverToday()) if (map.get(p.id) !== 'g') map.set(p.id, p.type);
+    return map;
+  }
+
+  // Čas cesty počíta klient z polohy postavy a jej rýchlosti (žiadna požiadavka).
+  function wayTime(x, y) {
+    try {
+      const pos = game.Character?.position;
+      const sec = pos ? game.GameMap?.calcWayTime?.(pos, { x, y }) : null;
+      return Number.isFinite(sec) ? Math.round(sec) : null;
+    } catch {
+      return null;
+    }
+  }
+  const fmtWay = sec => {
+    if (sec === null) return '–';
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+  };
+
+  // Najbližšie dnešné strieborné miesto pre surovinu (prednostne pre zadanú prácu).
+  function nearestSilverFor(itemId, preferJob) {
+    const jobs = new Set((DATA.raws[itemId] || []).map(([job]) => job));
+    const places = silverToday().filter(p => jobs.has(p.id))
+      .map(p => ({ ...p, way: wayTime(p.x, p.y) }))
+      .sort((a, b) => Number(b.id === preferJob) - Number(a.id === preferJob) ||
+        (a.way ?? Infinity) - (b.way ?? Infinity));
+    return places[0] || null;
+  }
+
+  // Posun mapy je to isté, ako keď mapu posunieš rukou. Okno práce = jedna požiadavka, ako klik na mape.
+  function showOnMap(x, y) {
+    try { game.GameMap?.center?.(x, y); } catch { /* mapa nie je dostupná */ }
+  }
+  function openJobWindow(id, x, y) {
+    try {
+      if (game.JobWindow?.open) game.JobWindow.open(id, x, y);
+      else showOnMap(x, y);
+    } catch {
+      showOnMap(x, y);
+    }
+  }
+
+  // Zber z pamäte hry každých 30 s (lokálne). Nové miesta pošle tímu najviac raz za 10 minút,
+  // aj keď je kalkulačka zatvorená – iba do Google a iba s tímovým skriptom verzie 4.
+  function silverTick() {
+    const changed = harvestSilver();
+    if (changed && isOpen()) renderResults();
+    const s = loadSilver();
+    if (teamConfig() && !teamBusy && (s.teamVersion || 0) >= 4 && silverPayload() &&
+        Date.now() - (s.sharedAt || 0) > SILVER_SHARE_EVERY) {
+      teamCall({ action: 'team' }, t('silverShared'));
     }
   }
 
@@ -710,6 +888,11 @@
       .twc button.link { border: 0; background: none; padding: 0; color: #5b3a12; text-decoration: underline; cursor: pointer; font: inherit; font-size: 12px; }
       .twc button.link:disabled { opacity: .5; cursor: default; }
       .twc button.x { border: 0; background: none; color: #8b0000; font: bold 16px Arial, sans-serif; cursor: pointer; padding: 0 4px; }
+      .twc button.twc-star { border: 0; background: none; padding: 0 0 0 4px; cursor: pointer; font: bold 14px Arial, sans-serif; color: #8a9aa8; text-shadow: 0 0 1px #2a1a08; }
+      .twc .twc-star-i { font: bold 13px Arial, sans-serif; color: #8a9aa8; margin-right: 3px; text-shadow: 0 0 1px #2a1a08; }
+      .twc button.twc-star.gold, .twc .twc-star-i.gold { color: #d4a017; }
+      .twc button.twc-link { border: 0; background: none; padding: 0 3px; cursor: pointer; color: #5b3a12; text-decoration: underline; font: inherit; }
+      .twc #twc-silver > p { margin: 4px 2px; }
       /* Výber ako herný combobox; pôvodný <select> ostáva skrytý ako model. */
       .twc select.twc-skinned { display: none; }
       .twc input.twc-skinned-num { width: 52px; border: 0; background: transparent; text-align: right; -moz-appearance: textfield; }
@@ -1111,6 +1294,7 @@
       DATA.cats.map((c, i) => `<option value="${i}">${escapeHtml(c[L()])}</option>`).join('');
     cat.value = keep;
     const ci = categoryIndex();
+    const silver = silverJobs();
     const profSel = $('profession');
     const myProf = Number(game.Character?.professionId) || 0;
     const prof = GM_getValue('prof', myProf ? String(myProf) : '');
@@ -1121,7 +1305,7 @@
     const keepProduct = prod.value;
     const list = DATA.products
       .filter(p => (ci < 0 || p.cats.includes(ci)) && (!profSel.value || p.prof === Number(profSel.value)))
-      .map(p => ({ p, ...Calc.perPiece(p.id, store, level) }))
+      .map(p => ({ p, ...Calc.perPiece(p.id, store, level, silver) }))
       .sort((a, b) => (a.unavailable > 0) - (b.unavailable > 0) || a.hours - b.hours ||
         nameOf(a.p.id).localeCompare(nameOf(b.p.id)));
     prod.innerHTML = list.map(({ p, hours, unavailable }) => {
@@ -1183,12 +1367,14 @@
     $('filter-row').hidden = !products.length;
 
     const visibleEntries = filter.value ? entries.filter(([id]) => String(id) === filter.value) : entries;
-    const result = Calc.plan(visibleEntries.map(([id, qty]) => ({ id, qty })), store, level, bag);
+    const silver = silverJobs();
+    const result = Calc.plan(visibleEntries.map(([id, qty]) => ({ id, qty })), store, level, bag, silver);
     const sum = $('summary');
     const res = $('results');
+    const silverBox = renderSilver(result.raws);
     if (!result.raws.length && !result.inter.length) {
       sum.innerHTML = '';
-      res.innerHTML = filter.value ? `<div class="muted">${t('noPlanRaws')}</div>` : '';
+      res.innerHTML = (filter.value ? `<div class="muted">${t('noPlanRaws')}</div>` : '') + silverBox;
       return;
     }
     sum.innerHTML = `
@@ -1222,10 +1408,15 @@
         if (r.job.rate <= 0) jobInfo += ` · ${t('noJob')}`;
         else if (r.job.access === 'A') jobInfo += ` · ${t('viaPoints')}`;
         if (!r.job.saved && r.job.rate > 0) jobInfo += ` · ${t('baseNote')}`;
+        if (r.job.featured) jobInfo += ` · ★ ${t('silverRate')}`;
         const na = r.hours === null && r.missing > 0;
         const cls = na ? 'na' : r.missing === 0 ? 'ok' : '';
+        // ★ = surovina sa dá dnes zbierať na striebornej (zlatej) práci; klik posunie mapu na najbližšie miesto.
+        const place = r.missing > 0 ? nearestSilverFor(r.id, r.job.jobId) : null;
+        const star = place ? `<button type="button" class="twc-star${place.type === 'g' ? ' gold' : ''}" data-silver-go="${place.x},${place.y}"
+          title="${escapeHtml(T[lang].silverStar(jobName(place.id) || String(place.id), fmtWay(place.way)))}">★</button>` : '';
         return `<tr class="${cls}">
-          <td title="${escapeHtml(jobInfo)}">${ico(r.id)}${escapeHtml(nameOf(r.id))}</td>
+          <td title="${escapeHtml(jobInfo)}">${ico(r.id)}${escapeHtml(nameOf(r.id))}${star}</td>
           <td class="n">${fmt(r.need)}</td>
           <td class="n"${haveTitle(r.id)}>${bag ? fmt(r.have) : '?'}</td>
           <td class="n miss">${fmt(r.missing)}</td>
@@ -1253,7 +1444,34 @@
       ${inter ? `<details><summary>${t('inter')} (${result.inter.length})</summary>
         <p class="muted">${t('interNote')}</p>
         <table class="twc-scroll twc-center" data-max="120"><thead><tr><th>${t('inter')}</th><th class="n">${t('need')}</th><th class="n">${haveLabel}</th><th class="n">${t('craft')}</th><th>${t('prof')}</th></tr></thead>
-        <tbody>${inter}</tbody></table></details>` : ''}`;
+        <tbody>${inter}</tbody></table></details>` : ''}
+      ${silverBox}`;
+  }
+
+  // Zoznam dnešných strieborných a zlatých prác: najprv tie, ktoré dávajú suroviny z plánu, potom podľa cesty.
+  let silverOpen = GM_getValue('silverOpen', false);
+  function renderSilver(planRaws) {
+    const s = loadSilver();
+    const places = silverToday().map(p => ({ ...p, way: wayTime(p.x, p.y) }));
+    const missingRaws = planRaws.filter(r => r.missing > 0).map(r => r.id);
+    const givesOf = id => missingRaws.filter(item => (DATA.raws[item] || []).some(([job]) => job === id));
+    for (const p of places) p.gives = givesOf(p.id);
+    places.sort((a, b) => Number(b.gives.length > 0) - Number(a.gives.length > 0) || (a.way ?? Infinity) - (b.way ?? Infinity));
+    const mine = places.filter(p => p.mine).length;
+    const old = teamConfig() && s.teamVersion !== null && s.teamVersion < 4 ? `<div class="muted">${t('silverOld')}</div>` : '';
+    const name = id => game.JobList?.getJobById?.(id)?.name || (DATA.jobs[id] ? jobName(id) : String(id));
+    const rows = places.map(p => `<tr class="${p.gives.length ? '' : 'muted'}">
+        <td title="${p.by ? `${escapeHtml(t('silverBy'))}: ${escapeHtml(p.by)}` : ''}"><span class="twc-star-i${p.type === 'g' ? ' gold' : ''}">★</span>${escapeHtml(name(p.id))}</td>
+        <td>${t(p.type === 'g' ? 'silverG' : 'silverS')}</td>
+        <td>${p.gives.map(item => `${ico(item)}${escapeHtml(nameOf(item))}`).join(', ') || '–'}</td>
+        <td class="n">${fmtWay(p.way)}</td>
+        <td class="n"><button type="button" class="twc-link" data-silver-go="${p.x},${p.y}" title="${t('silverMapTitle')}">${t('silverMap')}</button>
+          <button type="button" class="twc-link" data-silver-job="${p.id},${p.x},${p.y}" title="${t('silverOpenTitle')}">${t('silverOpen')}</button></td></tr>`).join('');
+    return `<details id="twc-silver"${silverOpen ? ' open' : ''}><summary>★ ${t('silverTitle')} (${places.length})</summary>
+      <p class="muted">${escapeHtml(T[lang].silverFrom(mine, places.length - mine))}. ${t('silverNote')}</p>${old}
+      ${places.length ? `<table class="twc-scroll" data-max="160"><thead><tr><th>${t('silverJob')}</th><th>${t('silverType')}</th>
+        <th>${t('silverGives')}</th><th class="n">${t('silverWay')}</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
+        : `<div class="muted">${t('silverNone')}</div>`}</details>`;
   }
 
   // Cieľ tímu sa vyberá iba z výrobkov; zoznam ukáže najviac 10 riadkov, zvyšok sa roluje.
@@ -1378,6 +1596,7 @@
 
     const own = bagReader();
     const store = ch ? loadStore(ch) : null;
+    const silverNow = silverJobs();
     const people = [{ name: t('me'), count: id => (own ? own(id) : 0) },
       ...chosen.map(p => ({ name: shortName(p.name), count: id => Number(p.inv?.[id]) || 0 }))];
     const pct = (have, need) => (need > 0 ? Math.min(1, have / need) : 1);
@@ -1401,7 +1620,7 @@
     };
     const myHoursFor = (id, missing) => {
       if (!ch || missing <= 0 || !DATA.raws[id]) return 0;
-      return Calc.hoursFor(missing, Calc.bestJob(id, store, ch.level).rate) ?? 0;
+      return Calc.hoursFor(missing, Calc.bestJob(id, store, ch.level, silverNow).rate) ?? 0;
     };
 
     const goals = (data?.goals || []).filter(g => DATA.items[g.item]);
@@ -1611,6 +1830,7 @@
   let gameRecipes = 0;
   function toggle(show = !isOpen()) {
     if (show && !gameRecipes) gameRecipes = mergeGameRecipes(game);
+    if (show) { try { harvestSilver(); } catch { /* mapa ešte nie je načítaná */ } }
     if (show) {
       if (!isOpen()) openWindow();
       else if (win) { try { game.wman.getById(WIN_ID)?.bringToTop?.(); } catch { /* ignorovať */ } }
@@ -1677,6 +1897,18 @@
   window.addEventListener('resize', () => productList.hidePopover());
   $('plan-filter').addEventListener('change', renderResults);
   $('results').addEventListener('click', event => {
+    const go = event.target.closest('[data-silver-go]');
+    if (go) {
+      const [x, y] = go.dataset.silverGo.split(',').map(Number);
+      showOnMap(x, y);
+      return;
+    }
+    const job = event.target.closest('[data-silver-job]');
+    if (job) {
+      const [id, x, y] = job.dataset.silverJob.split(',').map(Number);
+      openJobWindow(id, x, y);
+      return;
+    }
     const button = event.target.closest('[data-plan-sort]');
     if (!button) return;
     const key = button.dataset.planSort;
@@ -1688,6 +1920,12 @@
       $('results').querySelector(`[data-plan-sort="${key}"]`)?.focus({ preventScroll: true });
     }
   });
+  $('results').addEventListener('toggle', event => {
+    if (event.target.id !== 'twc-silver') return;
+    silverOpen = event.target.open;
+    GM_setValue('silverOpen', silverOpen);
+    skin();
+  }, true);
   $('add').addEventListener('click', () => {
     const id = Number($('product').value);
     const qty = Math.max(1, Math.floor(Number($('qty').value) || 1));
@@ -1841,6 +2079,9 @@
     });
     waitForBuffRow.observe(document.body, { childList: true, subtree: true });
   }
+
+  // Strieborné práce: čítanie pamäte hry každých 30 s (lokálne, bez požiadavky na herný server).
+  setInterval(() => { try { silverTick(); } catch (e) { console.warn('TW kalkulačka: strieborné práce', e); } }, SILVER_POLL);
 
   GM_registerMenuCommand('Otvoriť remeselnú kalkulačku', () => toggle(true));
   GM_registerMenuCommand('Nastaviť tím (tímový kód)', () => { toggle(true); connectTeam(); });
