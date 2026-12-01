@@ -166,3 +166,19 @@ Keď v hľadaní vyberieš **Mesto** (napríklad spolu so Zbierkami „len to, �
 - Výsledná tabuľka ukáže A, B a rozdiel pre rýchlosť zvieraťa, rýchlosť z predmetov, XP, zber produktov, šťastie, peniaze, regeneráciu a pracovné body, pod ňou aktívne sety s počtom kusov.
 - Počíta sa vlastnou kalkulačkou hry: bonusy na level, vylepšenia ★1–★5 (rýchlosť zvieraťa sa pri vylepšení mení inak ako ostatné bonusy) a set bonusy podľa počtu kusov.
 - Na herný server pošle najviac **jednu** požiadavku pri otvorení okna (zoznam setov v šatníku). Nič neoblieka ani nekupuje.
+
+## Porovnanie posilňovačov (samostatný skript)
+
+[the-west-posilnovace.user.js](https://raw.githubusercontent.com/jurajgallusads-stack/the-west-import/main/the-west-posilnovace.user.js): do radu posilňovačov (za porovnanie setov) pridá ikonu fľaše s bleskom. Tá otvorí okno hry, ktoré porovná **všetky posilňovače v hre** (jedlo, nápoje, tinktúry, výrobky remesiel, eventové a kúpené veci) podľa jedného zvoleného účinku. Inštaluje sa rovnako cez Tampermonkey.
+
+- **Účinok** sa volí hore: okamžité (energia, zdravie, pracovná motivácia, motivácia na duely), dočasné bonusy (XP, zber produktov, šťastie, peniaze, pracovné body, rýchlosť, regenerácia), schopnosti a vlastnosti (napr. Charizma, Obchodovanie), boj (pevnosť, duel). Zoznam účinkov skript poskladá sám z textov predmetov, pri každom je počet posilňovačov.
+- **Pre mňa:** energia a zdravie prepočítané na tvoju postavu (percento z tvojej max. energie / zdravia, nad maximum sa nedoplní). Dočasné bonusy = hodnota × trvanie v hodinách (napr. +20 % XP na 4 h = 80 %·h, +1000 % na 5 min = 83 %·h), pri rýchlosti × počet použití. Takto sa dajú porovnať krátke silné a dlhé slabšie bonusy.
+- **$ z účinku** (energia, motivácia, zdravie): koľko zarobíš na 15-sekundových prácach z energie a pracovnej motivácie predmetu, rovnako ako skript „oplatí sa kúpiť“. Hore je aj odhad, koľko $ má pre teba 1 energia.
+- **Mám, Obchod, $ za jednotku, Predaj:** počet v batohu, cena u obchodníka v meste, cena za 1 energiu / 100 HP / jednotku účinku a výkupná cena.
+- **Výroba remeslom** (ako remeselná kalkulačka): remeslo a úroveň receptu, **hodiny zberu na 1 kus** pri obyčajných 1-hodinových prácach (isté kusy pri šanci aspoň 100 %, pod 100 % priemer), **energia na zber** (12 za hodinu) a **nákup** surovín, ktoré sa nedajú nájsť prácou (za cenu u obchodníka). Zber sa počíta pre zvolenú **dávku** (predvolene 10 ks) a delí sa na 1 kus. Voliteľne sa odpočítajú suroviny a medziprodukty z tvojho batoha.
+- **Efektivita:** „Za 1 h zberu“ (koľko účinku získaš za hodinu zberu), pri energii aj **čistá energia** (energia z predmetu − energia na zber) a **návratnosť** (nad 1× dostaneš viac energie, než minieš), pri energii a motivácii aj **$ za hodinu zberu**.
+- **Ďalšie účinky** predmetu sú v poslednom stĺpci. Kliknutím na názov sa rozbalí výpočet: všetky suroviny, najlepšia práca s levelom, šanca, hodiny alebo nákup, medziprodukty.
+- Hore sú **najlepšie voľby**: najsilnejší, najlepší z batoha, najlacnejší účinok v obchode, najefektívnejšia výroba a pri energii najviac $ za hodinu zberu.
+- Filtre: 🎒 mám, ⚒ remeslo, 🏪 obchod, 🎉 event, 🏆 ostatné, len výrobky môjho remesla a hľadanie podľa názvu. Každý stĺpec sa dá zoradiť kliknutím.
+- **Údaje o prácach** (zárobok za 15 s a tvoja nálezka pri hodinových prácach) si skript uloží, keď v hre otvoríš okno Práce, alebo po kliknutí na **↻ Obnoviť údaje o prácach** (jedna požiadavka). Kým ich nemá, používa základnú šancu a level ako kalkulačka a $ nepočíta. Nálezka sa ukladá zvlášť od remeselnej kalkulačky (Tampermonkey nedovolí skriptom čítať údaje iného skriptu).
+- Ceny na trhu sa nesťahujú. Menu Tampermonkey má **diagnostiku** (počty účinkov a nerozpoznané texty), ak by niektorý účinok chýbal.
