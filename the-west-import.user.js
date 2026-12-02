@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         The West – remeselná kalkulačka
 // @namespace    https://github.com/jurajgallusads-stack/the-west-import
-// @version      3.8.1
+// @version      3.8.2
 // @description  Remeselná kalkulačka priamo v hre: suroviny, batoh, vhodné práce, hodiny a energia. Dnešné strieborné práce z mapy s navigáciou. Tím: dobrovoľne zdieľané batohy, ciele a strieborné práce.
 // @match        https://*.the-west.cz/game.php*
 // @match        https://*.the-west.sk/game.php*
@@ -33,8 +33,8 @@
   const Calc = (() => {
     const jobLevel = jobId => DATA.jobs[jobId][2];
 
-    // Strieborná (aj zlatá) práca dňa pridá k šanci polovicu základnej šance práce.
-    const FEATURED_BONUS = 0.5;
+    // Práca dňa pridá k šanci časť základnej šance práce: strieborná 50 %, zlatá 100 %.
+    const FEATURED_BONUS = { s: 0.5, g: 1 };
 
     // Šanca hráča na produkt pri obyčajnej 1-hodinovej práci (v %).
     // Uložená nálezka: prístup L = nedostupná. Bez uloženej nálezky: základná šanca a level.
@@ -47,7 +47,7 @@
       else { rate = base; access = level >= jobLevel(jobId) ? 'V' : 'L'; }
       if (access === 'L') rate = 0;
       const featured = rate > 0 ? silver?.get(jobId) || null : null;
-      if (featured) rate += FEATURED_BONUS * base;
+      if (featured) rate += (FEATURED_BONUS[featured] || 0) * base;
       return { rate, access, saved: !!saved, featured };
     }
 
@@ -258,11 +258,11 @@
       haveTeam: 'V batohu (tím)', claimCol: 'Kto hľadá', claim: 'beriem', unclaim: 'nechám', claimSaved: 'Uložené.', claimsUpdate: 'Pre tlačidlo „beriem“ treba aktualizovať tímový skript na verziu 3.', myPlan: 'Môj plán', pcs: 'ks', doneItems: 'hotové', teamHas: 'Máme', progress: 'Progres', nobodyHas: 'zatiaľ nikto', raws: 'Suroviny', inters: 'Medziprodukty', products: 'Výrobky',
       goalsNote: 'Počíta sa tvoj batoh a zaškrtnutí hráči. Ciele vidí celý tím.', by: 'zadal',
       silverTitle: 'Dnešné strieborné práce', silverNone: 'Zatiaľ žiadne. Pozri sa v hre na mapu – kalkulačka si strieborné a zlaté práce prečíta z toho, čo hra načíta, a pošle ich tímu.',
-      silverFrom: (mine, team) => `z mojej mapy ${mine} · od tímu ${team}`, silverOld: 'Pre zdieľanie strieborných prác v tíme treba aktualizovať tímový skript na verziu 4.',
+      silverFrom: (mine, team) => `z mojej mapy ${mine} · od tímu ${team}`, silverOld: 'Pre zdieľanie strieborných prác v tíme treba aktualizovať tímový skript na verziu 5.',
       silverJob: 'Práca', silverType: 'Druh', silverGives: 'Suroviny z plánu', silverWay: 'Cesta', silverS: 'strieborná', silverG: 'zlatá',
       silverMap: 'mapa', silverOpen: 'práca', silverMapTitle: 'Posunúť mapu na toto miesto', silverOpenTitle: 'Otvoriť okno práce (ako klik na mape)',
-      silverStar: (job, way, gold) => `Dnes ${gold ? 'zlatá' : 'strieborná'}: ${job}, cesta ${way}. Klik = ukázať na mape.`, silverRate: 'strieborná dnes, nálezka +50 % základnej šance',
-      silverBy: 'našiel', silverShared: 'Strieborné práce sú zdieľané s tímom.', silverNote: 'Nálezka pri striebornej práci = tvoja nálezka + polovica základnej šance. Mapa a čas cesty sa rátajú v prehliadači, na server nejde nič.'
+      silverStar: (job, way, gold) => `Dnes ${gold ? 'zlatá' : 'strieborná'}: ${job}, cesta ${way}. Klik = ukázať na mape.`, silverRate: 'práca dňa, nálezka + základná šanca × 50 % (strieborná) alebo × 100 % (zlatá)',
+      silverBy: 'našiel', silverShared: 'Strieborné práce sú zdieľané s tímom.', silverNote: 'Nálezka: strieborná = tvoja nálezka + 50 % základnej šance, zlatá + 100 %. Práce sa menia medzi 3:00 a 4:00, nový zoznam sa začne zbierať o 4:10. Mapa a čas cesty sa rátajú v prehliadači, na server nejde nič.'
     },
     cz: {
       title: 'Řemeslná kalkulačka', icon: 'Řemeslná kalkulačka', close: 'Zavřít', minimize: 'Minimalizovat', restore: 'Obnovit okno',
@@ -298,11 +298,11 @@
       haveTeam: 'V batohu (tým)', claimCol: 'Kdo hledá', claim: 'beru', unclaim: 'nechám', claimSaved: 'Uloženo.', claimsUpdate: 'Pro tlačítko „beru“ je třeba aktualizovat týmový skript na verzi 3.', myPlan: 'Můj plán', pcs: 'ks', doneItems: 'hotovo', teamHas: 'Máme', progress: 'Postup', nobodyHas: 'zatím nikdo', raws: 'Suroviny', inters: 'Meziprodukty', products: 'Výrobky',
       goalsNote: 'Počítá se tvůj batoh a zaškrtnutí hráči. Cíle vidí celý tým.', by: 'zadal',
       silverTitle: 'Dnešní stříbrné práce', silverNone: 'Zatím žádné. Podívej se ve hře na mapu – kalkulačka si stříbrné a zlaté práce přečte z toho, co hra načte, a pošle je týmu.',
-      silverFrom: (mine, team) => `z mé mapy ${mine} · od týmu ${team}`, silverOld: 'Pro sdílení stříbrných prací v týmu je třeba aktualizovat týmový skript na verzi 4.',
+      silverFrom: (mine, team) => `z mé mapy ${mine} · od týmu ${team}`, silverOld: 'Pro sdílení stříbrných prací v týmu je třeba aktualizovat týmový skript na verzi 5.',
       silverJob: 'Práce', silverType: 'Druh', silverGives: 'Suroviny z plánu', silverWay: 'Cesta', silverS: 'stříbrná', silverG: 'zlatá',
       silverMap: 'mapa', silverOpen: 'práce', silverMapTitle: 'Posunout mapu na toto místo', silverOpenTitle: 'Otevřít okno práce (jako klik na mapě)',
-      silverStar: (job, way, gold) => `Dnes ${gold ? 'zlatá' : 'stříbrná'}: ${job}, cesta ${way}. Klik = ukázat na mapě.`, silverRate: 'stříbrná dnes, šance +50 % základní šance',
-      silverBy: 'našel', silverShared: 'Stříbrné práce jsou sdílené s týmem.', silverNote: 'Šance u stříbrné práce = tvoje šance + polovina základní šance. Mapa a čas cesty se počítají v prohlížeči, na server nejde nic.'
+      silverStar: (job, way, gold) => `Dnes ${gold ? 'zlatá' : 'stříbrná'}: ${job}, cesta ${way}. Klik = ukázat na mapě.`, silverRate: 'práce dne, šance + základní šance × 50 % (stříbrná) nebo × 100 % (zlatá)',
+      silverBy: 'našel', silverShared: 'Stříbrné práce jsou sdílené s týmem.', silverNote: 'Šance: stříbrná = tvoje šance + 50 % základní šance, zlatá + 100 %. Práce se mění mezi 3:00 a 4:00, nový seznam se začne sbírat ve 4:10. Mapa a čas cesty se počítají v prohlížeči, na server nejde nic.'
     }
   };
 
@@ -517,12 +517,21 @@
   // Zdroj 1: pracoviská, ktoré hra už načítala pri prezeraní mapy (GameMap.JobHandler.Featured).
   //          Číta sa iba pamäť klienta, na herný server nejde žiadna požiadavka.
   // Zdroj 2: tím – každý pošle, čo videl, v požiadavke do Google, ktorú kalkulačka posiela aj tak.
-  // Strieborné práce sa menia o polnoci (čas servera, Európa/Praha); údaje platia iba v ten deň.
-  const silverKey = `silver:${world}`;
-  const silverDay = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Prague' }).format(new Date());
+  // Hra strieborné práce každý deň medzi 3:00 a 4:00 (Európa/Praha) zmení. „Deň“ strieborných prác preto
+  // začína o 4:10: čo sa zozbieralo pred resetom, patrí predchádzajúcemu dňu. Medzi 3:00 a 4:10 sa nezbiera.
+  const SILVER_SHIFT = (4 * 60 + 10) * 60000;
+  const silverKey = `silver2:${world}`;
+  const silverDay = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Prague' }).format(new Date(Date.now() - SILVER_SHIFT));
+  const silverResetWindow = () => {
+    const [h, m] = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Prague', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+      .format(new Date()).split(':').map(Number);
+    const min = h * 60 + m;
+    return min >= 3 * 60 && min < 4 * 60 + 10;
+  };
   const silverPlace = (id, x, y) => `${id}_${x}_${y}`;
   const SILVER_SHARE_EVERY = 10 * 60000;
   const SILVER_POLL = 30000;
+  const SILVER_TEAM_VERSION = 5;
 
   function loadSilver() {
     const s = GM_getValue(silverKey, null);
@@ -531,8 +540,8 @@
   }
   const saveSilver = s => GM_setValue(silverKey, s);
 
-  // Záznamy, ktoré hra mala v pamäti už pred polnocou, patria včerajšku: ignorujú sa,
-  // kým ich hra pri ďalšom načítaní mapy nenahradí novými.
+  // Záznamy, ktoré hra mala v pamäti pred resetom (alebo počas neho), patria predchádzajúcemu dňu:
+  // ignorujú sa, kým ich hra pri ďalšom načítaní mapy nenahradí novými.
   const staleFeatured = new WeakSet();
   let featuredDay = silverDay();
 
@@ -540,12 +549,14 @@
     const F = game.GameMap?.JobHandler?.Featured;
     if (!F || typeof F !== 'object') return false;
     const today = silverDay();
-    if (today !== featuredDay) {
+    const resetting = silverResetWindow();
+    if (resetting || today !== featuredDay) {
       for (const tile of Object.values(F)) {
         if (tile && typeof tile === 'object') for (const e of Object.values(tile)) if (e && typeof e === 'object') staleFeatured.add(e);
       }
       featuredDay = today;
     }
+    if (resetting) return false;
     const s = loadSilver();
     let changed = false;
     for (const tile of Object.values(F)) {
@@ -578,17 +589,19 @@
     const ch = character();
     const s = loadSilver();
     const jobs = Object.values(s.own);
-    if (!ch || !jobs.length || (s.teamVersion !== null && s.teamVersion < 4)) return null;
+    if (!ch || !jobs.length || (s.teamVersion !== null && s.teamVersion < SILVER_TEAM_VERSION)) return null;
     const hash = silverHash(s);
     if (hash === s.sharedHash) return null;
-    return { hash, payload: { day: s.day, jobs, by: ch.name } };
+    return { hash, payload: { v: 2, day: s.day, jobs, by: ch.name } };
   }
 
-  // Tímový skript od verzie 4 vracia strieborné práce dňa; staršia verzia pole silver nepozná.
+  // Tímový skript od verzie 5 vracia strieborné práce dňa (deň podľa resetu o 3–4 h).
+  // Verzia 4 rátala deň od polnoci a mohla vrátiť včerajšie práce, preto sa jej údaje nepoužijú.
   function silverFromTeam(data, sent) {
     const s = loadSilver();
     s.teamVersion = Number(data.version) || null;
-    if (Array.isArray(data.silver)) {
+    if (s.teamVersion < SILVER_TEAM_VERSION) s.team = [];
+    if (s.teamVersion >= SILVER_TEAM_VERSION && Array.isArray(data.silver)) {
       s.team = data.silver
         .map(r => [Number(r[0]), Number(r[1]), Number(r[2]), r[3] === 'g' ? 'g' : 's', String(r[4] || '')])
         .filter(([id, x, y]) => id > 0 && Number.isFinite(x) && Number.isFinite(y));
@@ -660,12 +673,12 @@
   }
 
   // Zber z pamäte hry každých 30 s (lokálne). Nové miesta pošle tímu najviac raz za 10 minút,
-  // aj keď je kalkulačka zatvorená – iba do Google a iba s tímovým skriptom verzie 4.
+  // aj keď je kalkulačka zatvorená – iba do Google a iba s tímovým skriptom verzie 5.
   function silverTick() {
     const changed = harvestSilver();
     if (changed && isOpen()) { renderResults(); renderTeam(); }
     const s = loadSilver();
-    if (teamConfig() && !teamBusy && (s.teamVersion || 0) >= 4 && silverPayload() &&
+    if (teamConfig() && !teamBusy && (s.teamVersion || 0) >= SILVER_TEAM_VERSION && silverPayload() &&
         Date.now() - (s.sharedAt || 0) > SILVER_SHARE_EVERY) {
       teamCall({ action: 'team' }, t('silverShared'));
     }
@@ -1466,7 +1479,7 @@
     for (const p of places) p.gives = givesOf(p.id);
     places.sort((a, b) => Number(b.gives.length > 0) - Number(a.gives.length > 0) || (a.way ?? Infinity) - (b.way ?? Infinity));
     const mine = places.filter(p => p.mine).length;
-    const old = teamConfig() && s.teamVersion !== null && s.teamVersion < 4 ? `<div class="muted">${t('silverOld')}</div>` : '';
+    const old = teamConfig() && s.teamVersion !== null && s.teamVersion < SILVER_TEAM_VERSION ? `<div class="muted">${t('silverOld')}</div>` : '';
     const name = id => game.JobList?.getJobById?.(id)?.name || (DATA.jobs[id] ? jobName(id) : String(id));
     const rows = places.map(p => `<tr class="${p.gives.length ? '' : 'muted'}">
         <td title="${p.by ? `${escapeHtml(t('silverBy'))}: ${escapeHtml(p.by)}` : ''}"><span class="twc-star-i${p.type === 'g' ? ' gold' : ''}">★</span>${escapeHtml(name(p.id))}</td>

@@ -17,7 +17,7 @@ Používateľský skript pre Tampermonkey na českých a slovenských svetoch Th
 
 ## Inštalácia
 
-1. S nainštalovaným Tampermonkey otvor [inštalačný súbor](https://raw.githubusercontent.com/jurajgallusads-stack/the-west-import/main/the-west-import.user.js) a potvrď inštaláciu (alebo aktualizáciu na verziu 3.8.1). Pri aktualizácii môže Tampermonkey požiadať o povolenie pripojenia na script.google.com, to je pre časť Tím.
+1. S nainštalovaným Tampermonkey otvor [inštalačný súbor](https://raw.githubusercontent.com/jurajgallusads-stack/the-west-import/main/the-west-import.user.js) a potvrď inštaláciu (alebo aktualizáciu na verziu 3.8.2). Pri aktualizácii môže Tampermonkey požiadať o povolenie pripojenia na script.google.com, to je pre časť Tím.
 2. Obnov stránku herného sveta. Ak sa ikona neobjaví, skontroluj [povolenie používateľských skriptov v Tampermonkey](https://www.tampermonkey.net/faq.php?locale=en&q=Q209).
 
 ## Používanie
@@ -47,11 +47,11 @@ Tímové údaje idú iba do Google tabuľky (hárky „Tím – batohy“, „T�
 
 Kalkulačka **neprehľadáva mapu a na herný server kvôli tomu neposiela žiadnu požiadavku**.
 
-- **Odkiaľ ich pozná:** keď si v hre prezeráš mapu, hra sama načíta strieborné a zlaté pracoviská v okolí. Kalkulačka si ich každých 30 sekúnd prečíta z pamäte hry a uloží na dnešný deň pre daný svet. O polnoci (čas Praha) sa zoznam začne odznova; čo hra mala v pamäti ešte zo včerajška, sa ignoruje.
-- **Tím (tímový skript verzie 4):** čo kto videl na mape, pošle sa tímu v tej istej požiadavke do Google, ktorú kalkulačka posiela aj tak (pri otvorení kalkulačky, alebo nové miesta najviac raz za 10 minút). Každý tak vidí strieborné práce, ktoré našiel ktokoľvek z tímu. Staršie dni sa z hárku „Tím – strieborné“ mažú samy. So starším tímovým skriptom kalkulačka ukáže iba vlastné miesta a upozornenie na aktualizáciu.
+- **Odkiaľ ich pozná:** keď si v hre prezeráš mapu, hra sama načíta strieborné a zlaté pracoviská v okolí. Kalkulačka si ich každých 30 sekúnd prečíta z pamäte hry a uloží na dnešný deň pre daný svet. Hra strieborné práce mení každý deň medzi 3:00 a 4:00 (čas Praha). Medzi 3:00 a 4:10 kalkulačka nezbiera a o 4:10 začne nový zoznam; čo hra mala v pamäti ešte spred resetu, sa ignoruje, kým ju hra nenačíta nanovo.
+- **Tím (tímový skript verzie 5):** čo kto videl na mape, pošle sa tímu v tej istej požiadavke do Google, ktorú kalkulačka posiela aj tak (pri otvorení kalkulačky, alebo nové miesta najviac raz za 10 minút). Každý tak vidí strieborné práce, ktoré našiel ktokoľvek z tímu. Staršie dni sa z hárku „Tím – strieborné“ mažú samy. So starším tímovým skriptom kalkulačka ukáže iba vlastné miesta a upozornenie na aktualizáciu (verzia 4 rátala deň od polnoci a vracala aj včerajšie práce).
 - **V záložke Tím:** v spoločných cieľoch má surovina, ktorú sa dá dnes zbierať na striebornej práci, ikonu so strieborným rámom a ★ (pri zlatej práci zlatým). Pod názvom suroviny je práca a čas cesty. Klik na ikonu alebo na prácu posunie mapu na najbližšie také miesto.
 - **V pláne:** pri surovine, ktorú môžeš dnes zbierať na striebornej práci, je **★** (zlatá ★ pri zlatej práci). Klik na ňu posunie mapu na najbližšie také miesto. Bublinka ukáže prácu a čas cesty.
-- **Nálezka:** pri striebornej (aj zlatej) práci sa ráta tvoja nálezka + polovica základnej šance práce, takže hodiny a energia vychádzajú nižšie. Zoradenie výrobkov podľa hodín s tým tiež ráta.
+- **Nálezka:** pri striebornej práci sa ráta tvoja nálezka + 50 % základnej šance práce, pri zlatej + 100 %, takže hodiny a energia vychádzajú nižšie. Zoradenie výrobkov podľa hodín s tým tiež ráta.
 - **Zoznam Dnešné strieborné práce** (pod tabuľkami, dá sa zbaliť): práca, druh, ktoré suroviny z plánu dáva, čas cesty z tvojej polohy a odkazy **mapa** (posunie mapu) a **práca** (otvorí okno práce – to je jedna požiadavka, rovnaká ako klik na prácu na mape). Najprv sú práce, ktoré dávajú suroviny z plánu, potom podľa cesty. Postavu kalkulačka nikam neposiela, prácu zadávaš ty.
 - Čas cesty počíta hra v prehliadači z tvojej polohy a rýchlosti (aktuálne oblečenie).
 
