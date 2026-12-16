@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         The West – remeselná kalkulačka
 // @namespace    https://github.com/jurajgallusads-stack/the-west-import
-// @version      3.8.2
-// @description  Remeselná kalkulačka priamo v hre: suroviny, batoh, vhodné práce, hodiny a energia. Dnešné strieborné práce z mapy s navigáciou. Tím: dobrovoľne zdieľané batohy, ciele a strieborné práce.
+// @version      4.0.0
+// @description  Remeselná kalkulačka priamo v hre: suroviny, batoh, vhodné práce, hodiny a energia. Dnešné strieborné práce z mapy s navigáciou. Tím: spoločné ciele, kto koľko dá, a poptávky na trh podľa zoznamu.
 // @match        https://*.the-west.cz/game.php*
 // @match        https://*.the-west.sk/game.php*
 // @run-at       document-idle
@@ -146,6 +146,90 @@
     return { rateFor, bestJob, hoursFor, plan, perPiece, product, explode, FEATURED_BONUS };
   })();
 
+  // ---------- Príspevky do cieľov tímu ----------
+  // Do cieľa sa ráta iba to, čo niekto výslovne prisľúbil, nie obsah batohov.
+  // Stav príspevku: open = prisľúbené, market = poptávka je na trhu, done = odovzdané.
+  const Pledge = (() => {
+    const ready = p => (p.state === 'open' ? Math.min(p.have, p.qty) : p.qty);
+    const sum = (list, item, value) => list.reduce((n, p) => n + (p.item === item ? value(p) : 0), 0);
+
+    // Rozpis cieľa: prisľúbené hotové medziprodukty znížia potrebné suroviny.
+    function view(goal, pledges) {
+      const list = pledges.filter(p => p.goal === goal.id);
+      const qty = item => sum(list, item, p => p.qty);
+      const row = (id, need) => {
+        const pledged = qty(id);
+        return { id, need, pledged, ready: sum(list, id, ready), left: Math.max(0, need - pledged), extra: Math.max(0, pledged - need) };
+      };
+      if (!Calc.product(goal.item) || !DATA.recipes[goal.item]) {
+        const only = row(goal.item, goal.target);
+        return { list, raws: [only], inters: [], promised: Math.min(1, only.pledged / only.need), ready: Math.min(1, only.ready / only.need) };
+      }
+      const entries = [{ id: goal.item, qty: goal.target }];
+      const total = [...Calc.explode(entries, null).rawNeed.values()].reduce((a, n) => a + n, 0);
+      const covered = value => {
+        const count = item => sum(list, item, value);
+        const missing = [...Calc.explode(entries, count).rawNeed].reduce((a, [id, need]) => a + Math.max(0, need - count(id)), 0);
+        return total ? Math.max(0, 1 - missing / total) : 1;
+      };
+      const { rawNeed, inter } = Calc.explode(entries, qty);
+      const raws = [...rawNeed].map(([id, need]) => row(id, need));
+      // Surovina, ktorú medzičasom nahradil medziprodukt: príspevok ostane viditeľný ako navyše.
+      for (const id of new Set(list.map(p => p.item))) {
+        if (!rawNeed.has(id) && !inter.some(x => x.id === id)) raws.push(row(id, 0));
+      }
+      return { list, raws, inters: inter.map(x => row(x.id, x.need)), promised: covered(p => p.qty), ready: covered(ready) };
+    }
+
+    // Koľko z mojich otvorených príspevkov už mám v batohu. Ten istý kus sa nepočíta dvakrát:
+    // najprv sa odloží to, na čo už čaká poptávka, potom staršie príspevky.
+    function allocate(mine, bag) {
+      const left = new Map();
+      const result = new Map();
+      const order = mine.filter(p => p.state !== 'done')
+        .sort((a, b) => Number(b.state === 'market') - Number(a.state === 'market') || a.ts - b.ts || (a.id < b.id ? -1 : 1));
+      for (const p of order) {
+        if (!left.has(p.item)) left.set(p.item, Math.max(0, Number(bag(p.item)) || 0));
+        const n = Math.min(p.qty, left.get(p.item));
+        left.set(p.item, left.get(p.item) - n);
+        if (p.state === 'open') result.set(p.id, n);
+      }
+      return result;
+    }
+
+    // Čo v mojom batohu patrí tímu: čo som prisľúbil a ešte neodovzdal, a čo som pre tím prevzal.
+    function reserved(pledges, me) {
+      const map = new Map();
+      for (const p of pledges) {
+        const promised = p.player === me && p.state !== 'done';
+        const received = p.byId === me && p.player !== me && p.state === 'done';
+        const own = p.player === me && p.state === 'done' && !p.byId;
+        if (promised || received || own) map.set(p.item, (map.get(p.item) || 0) + p.qty);
+      }
+      return map;
+    }
+
+    // Najnižšia cena, ktorú hra dovolí: predajná cena × počet (v poptávke sa zadáva cena za celý balík).
+    const price = (sellPrice, qty) => Math.max(1, (Number(sellPrice) || 0) * qty);
+
+    // Ktoré poptávky z môjho zoznamu na trhu naozaj sú: Map(ID príspevku → ponuka z trhu).
+    function matchOffers(pledges, offers) {
+      const free = [...offers];
+      const found = new Map();
+      for (const byName of [true, false]) {
+        for (const p of pledges) {
+          if (found.has(p.id)) continue;
+          const i = free.findIndex(o => Number(o.item_id) === p.item && Number(o.item_count) === p.qty &&
+            (!byName || String(o.description || '').includes(p.name)));
+          if (i >= 0) found.set(p.id, free.splice(i, 1)[0]);
+        }
+      }
+      return found;
+    }
+
+    return { ready, view, allocate, reserved, price, matchOffers };
+  })();
+
   // ---------- Všetky recepty z hry (z už načítaných údajov klienta, žiadna požiadavka) ----------
   const CAT_RULES = [/zdrav|regener/i, /energi/i, /motiva/i, /rychlost|rýchlos/i, /štěstí|šťast|nález|nálezu/i,
     /pracovních bod|pracovných bod|zkušeností|skúsenost/i, /v duelu|v dueli/i, /pevnost|multiplayer/i];
@@ -215,7 +299,7 @@
   }
 
   if (typeof unsafeWindow === 'undefined') {
-    globalThis.TWCalcTest = { DATA, Calc, mergeGameRecipes };
+    globalThis.TWCalcTest = { DATA, Calc, Pledge, mergeGameRecipes };
     return;
   }
 
@@ -243,20 +327,36 @@
       prof: 'Remeslo',
       foot: `1 hodina práce = ${ENERGY_PER_HOUR} energie. Rátajú sa iba obyčajné 1-hodinové práce a isté kusy (pod 100 % priemer).`,
       baseNote: 'odhad zo základnej šance',
-      team: 'Tím', teamIntro: 'Prepoj sa s hráčmi z tímu: kto zaškrtne zdieľanie, toho batoh uvidia ostatní, a môžete mať spoločné ciele. Na herný server sa nič neposiela.',
+      team: 'Tím', teamIntro: 'Prepoj sa s hráčmi z tímu: dáte si spoločný cieľ a každý napíše, koľko čoho dá. Batoh nikto nevidí, zapíše sa iba to, čo sám prisľúbiš.',
       connect: 'Pripojiť tím', teamPrompt: 'Vlož tímový kód (začína TWTIM:). Dostaneš ho od hráča, ktorý tím nastavil.',
-      teamBadCode: 'Neplatný tímový kód.', teamConnected: 'Tím je pripojený. Ak chceš, zaškrtni zdieľanie svojho batoha.',
+      teamBadCode: 'Neplatný tímový kód.', teamConnected: 'Tím je pripojený.',
       sync: 'Obnoviť tím', teamWorking: 'Spájam sa s tímom…',
-      share: 'Zdieľať môj batoh s tímom', shareHint: 'pri otvorení kalkulačky sa pošle sám, najviac raz za 10 minút',
-      sharedAt: 'môj batoh zdieľaný', notShared: 'svoj batoh nezdieľaš', unshared: 'Tvoj batoh už tím nevidí.',
       toPlan: 'do plánu', toPlanTitle: 'Pridať chýbajúce kusy do plánu', addedToPlan: 'Chýbajúce kusy sú v pláne.',
-      teamSynced: 'Tvoj batoh je zdieľaný a tím je načítaný.', teamLoaded: 'Tím je načítaný.', teamLoadedNoBag: 'Tím je načítaný. Tvoj batoh sa neposlal, lebo nie je načítaný – otvor v hre batoh.',
+      teamLoaded: 'Tím je načítaný.',
       teamFail: 'Spojenie s tímom zlyhalo. Skús to znova.', changeCode: 'Zmeniť tímový kód', loaded: 'Načítané',
-      players: 'Hráči, ktorí zdieľajú batoh – zaškrtni, koho rátať do cieľov', nobody: 'Zatiaľ nikto ďalší nezdieľa svoj batoh.', updated: 'aktualizované',
       goals: 'Spoločné ciele', noGoals: 'Zatiaľ žiadny spoločný cieľ.', item: 'Položka', goalTarget: 'Cieľ', me: 'Ja', sum: 'Spolu',
-      addGoal: 'Pridať cieľ', delGoal: 'Zmazať cieľ', goalAdded: 'Cieľ je pridaný.', goalDeleted: 'Cieľ je zmazaný.', myHours: h => `≈ ${h} h pre mňa`, inBagsIgnored: n => `v batohoch ${n} ks (nerátajú sa)`,
-      haveTeam: 'V batohu (tím)', claimCol: 'Kto hľadá', claim: 'beriem', unclaim: 'nechám', claimSaved: 'Uložené.', claimsUpdate: 'Pre tlačidlo „beriem“ treba aktualizovať tímový skript na verziu 3.', myPlan: 'Môj plán', pcs: 'ks', doneItems: 'hotové', teamHas: 'Máme', progress: 'Progres', nobodyHas: 'zatiaľ nikto', raws: 'Suroviny', inters: 'Medziprodukty', products: 'Výrobky',
-      goalsNote: 'Počíta sa tvoj batoh a zaškrtnutí hráči. Ciele vidí celý tím.', by: 'zadal',
+      addGoal: 'Pridať cieľ', delGoal: 'Zmazať cieľ', goalAdded: 'Cieľ je pridaný.', goalDeleted: 'Cieľ je zmazaný.',
+      myPlan: 'Môj plán', pcs: 'ks', progress: 'Progres',
+      goalsNote: 'Ráta sa iba to, čo niekto prisľúbil, batohy nie. Pri surovine alebo medziprodukte zadaj počet a klikni „Dám“.', by: 'zadal',
+      vRaw: 'Suroviny', vInter: 'Medziprodukty', vList: 'Kto čo dá a poptávky', pledged: 'Prisľúbené', left: 'Ostáva', leftInter: 'Vyrobiť zo surovín', mine: 'Moje',
+      give: 'Dám', change: 'Zmeniť', cancelMine: 'Zrušiť môj príspevok', giveTitle: n => (n === null ? 'Batoh nie je načítaný' : `Voľné v tvojom batohu: ${n} ks`),
+      barTitle: (a, b) => `Prisľúbené ${a}, už nazbierané ${b}`, promisedPct: 'prisľúbené', readyPct: 'nazbierané', extra: n => `navyše ${n}`,
+      hasAll: 'má všetko', gathers: (a, b) => `zbiera, má ${a} z ${b}`, onMarket: 'poptávka je na trhu', handed: 'odovzdané', readyState: '✓ pripravené',
+      noTrade: 'nedá sa cez trh', noTradeTitle: 'Hra túto položku na trhu nepovolí. Môže ju dať iba ten, kto výrobok sám vyrába.',
+      enterQty: 'Zadaj počet kusov.', pledgeSaved: n => `Zapísané: dáš ${n} ks.`, pledgeCut: n => `Ostávalo už iba ${n} ks, zapísalo sa ${n}.`, pledgeGone: 'Príspevok je zrušený.',
+      whyFull: 'Túto položku medzitým celú prisľúbil niekto iný.', whyGoal: 'Tento cieľ už neexistuje.', whyGone: 'Tento príspevok už neexistuje.', whyQty: 'Hráč medzitým zmenil počet. Pozri nový zoznam.',
+      whyState: by => (by ? `Poptávku už zadal ${by}.` : 'Stav sa medzitým zmenil. Pozri nový zoznam.'),
+      pledgeUpdate: 'Na príspevky a poptávky treba aktualizovať tímový skript na verziu 6.',
+      player: 'Hráč', pItem: 'Položka', pPrice: 'Cena', pState: 'Stav', emptyList: 'Zatiaľ nikto nič neprisľúbil.', yours: 'tvoje',
+      order: 'Poptávka', orderTitle: 'Zadať na trh poptávku na tento počet za najnižšiu povolenú cenu', orderNext: n => `Zadať ďalšiu poptávku (pripravené ${n})`, orderNone: 'Nič na zadanie',
+      orderEarly: (name, a, b) => `${name} má zatiaľ ${a} z ${b} ks. Zadať poptávku na ${b} ks aj tak?`, orderOk: (what, price, fee) => `Poptávka je na trhu: ${what} za $${price} (poplatok $${fee}).`,
+      orderFail: msg => `Hra poptávku neprijala: ${msg}`, orderUnknown: 'Hra neodpovedala. Pozri v hre Trh → Chci koupit, či tam poptávka je. Ak nie je, klikni na „vrátiť“.', orderStuck: 'Hra poptávku neprijala a stav sa nepodarilo vrátiť. Klikni pri nej na „vrátiť“.',
+      release: 'Uvoľniť', releaseAsk: (name, what) => `Zrušiť príspevok hráča ${name}: ${what}?`, received: 'Prevzaté', receivedTitle: 'Tovar už mám', handedBtn: 'Odovzdal som', back: 'vrátiť', backTitle: 'Vrátiť medzi prisľúbené (poptávku v hre to nezruší)', stateSaved: 'Uložené.',
+      days: 'Trvanie', dayN: n => `${n} ${n === 1 ? 'deň' : n < 5 ? 'dni' : 'dní'}`, pay: 'Platba', cash: 'Hotovosť', bank: 'Bankový účet', rights: 'Kto predá', rTown: 'Iba moje mesto', rAlliance: 'Iba aliancia', rAll: 'Ktokoľvek',
+      atHome: (town) => `Si vo svojom meste${town}. Suma poptávky sa ti zablokuje, poplatok sa nevracia.`, notHome: 'Poptávky sa dajú zadať iba vo vlastnom meste. Inde hra pýta nuggety, preto ich kalkulačka nezadá.',
+      checkMarket: 'Skontrolovať trh', checkFail: 'Trh sa nepodarilo načítať.', checked: 'Trh je skontrolovaný.', offerGone: 'na trhu už nie je – dostal si to?', orderedBy: by => `na trhu, zadal ${by}`,
+      sumOrders: (n, price) => `${n} na zadanie, spolu $${price}`, note: (name, what) => `Tím: ${name} – ${what}`, delGoalAsk: (name, n) => `Zmazať cieľ ${name}? Zmaže sa aj zoznam príspevkov (${n}). Poptávky, ktoré sú na trhu, tam ostanú.`,
+      reservedNote: what => `V batohu sa neráta, čo patrí tímu: ${what}.`, myGather: h => `moje príspevky ≈ ${h} h`,
       silverTitle: 'Dnešné strieborné práce', silverNone: 'Zatiaľ žiadne. Pozri sa v hre na mapu – kalkulačka si strieborné a zlaté práce prečíta z toho, čo hra načíta, a pošle ich tímu.',
       silverFrom: (mine, team) => `z mojej mapy ${mine} · od tímu ${team}`, silverOld: 'Pre zdieľanie strieborných prác v tíme treba aktualizovať tímový skript na verziu 5.',
       silverJob: 'Práca', silverType: 'Druh', silverGives: 'Suroviny z plánu', silverWay: 'Cesta', silverS: 'strieborná', silverG: 'zlatá',
@@ -283,20 +383,36 @@
       prof: 'Řemeslo',
       foot: `1 hodina práce = ${ENERGY_PER_HOUR} energie. Počítají se jen běžné 1hodinové práce a jisté kusy (pod 100 % průměr).`,
       baseNote: 'odhad ze základní šance',
-      team: 'Tým', teamIntro: 'Propoj se s hráči z týmu: kdo zaškrtne sdílení, toho batoh uvidí ostatní, a můžete mít společné cíle. Na herní server se nic neposílá.',
+      team: 'Tým', teamIntro: 'Propoj se s hráči z týmu: dáte si společný cíl a každý napíše, kolik čeho dá. Batoh nikdo nevidí, zapíše se jen to, co sám slíbíš.',
       connect: 'Připojit tým', teamPrompt: 'Vlož týmový kód (začíná TWTIM:). Dostaneš ho od hráče, který tým nastavil.',
-      teamBadCode: 'Neplatný týmový kód.', teamConnected: 'Tým je připojený. Pokud chceš, zaškrtni sdílení svého batohu.',
+      teamBadCode: 'Neplatný týmový kód.', teamConnected: 'Tým je připojený.',
       sync: 'Obnovit tým', teamWorking: 'Spojuji se s týmem…',
-      share: 'Sdílet můj batoh s týmem', shareHint: 'při otevření kalkulačky se pošle sám, nejvýš jednou za 10 minut',
-      sharedAt: 'můj batoh sdílený', notShared: 'svůj batoh nesdílíš', unshared: 'Tvůj batoh už tým nevidí.',
       toPlan: 'do plánu', toPlanTitle: 'Přidat chybějící kusy do plánu', addedToPlan: 'Chybějící kusy jsou v plánu.',
-      teamSynced: 'Tvůj batoh je sdílený a tým je načtený.', teamLoaded: 'Tým je načtený.', teamLoadedNoBag: 'Tým je načtený. Tvůj batoh se neposlal, protože není načtený – otevři ve hře batoh.',
+      teamLoaded: 'Tým je načtený.',
       teamFail: 'Spojení s týmem selhalo. Zkus to znovu.', changeCode: 'Změnit týmový kód', loaded: 'Načteno',
-      players: 'Hráči, kteří sdílejí batoh – zaškrtni, koho počítat do cílů', nobody: 'Zatím nikdo další nesdílí svůj batoh.', updated: 'aktualizováno',
       goals: 'Společné cíle', noGoals: 'Zatím žádný společný cíl.', item: 'Položka', goalTarget: 'Cíl', me: 'Já', sum: 'Celkem',
-      addGoal: 'Přidat cíl', delGoal: 'Smazat cíl', goalAdded: 'Cíl je přidaný.', goalDeleted: 'Cíl je smazaný.', myHours: h => `≈ ${h} h pro mě`, inBagsIgnored: n => `v batozích ${n} ks (nepočítají se)`,
-      haveTeam: 'V batohu (tým)', claimCol: 'Kdo hledá', claim: 'beru', unclaim: 'nechám', claimSaved: 'Uloženo.', claimsUpdate: 'Pro tlačítko „beru“ je třeba aktualizovat týmový skript na verzi 3.', myPlan: 'Můj plán', pcs: 'ks', doneItems: 'hotovo', teamHas: 'Máme', progress: 'Postup', nobodyHas: 'zatím nikdo', raws: 'Suroviny', inters: 'Meziprodukty', products: 'Výrobky',
-      goalsNote: 'Počítá se tvůj batoh a zaškrtnutí hráči. Cíle vidí celý tým.', by: 'zadal',
+      addGoal: 'Přidat cíl', delGoal: 'Smazat cíl', goalAdded: 'Cíl je přidaný.', goalDeleted: 'Cíl je smazaný.',
+      myPlan: 'Můj plán', pcs: 'ks', progress: 'Postup',
+      goalsNote: 'Počítá se jen to, co někdo slíbil, batohy ne. U suroviny nebo meziproduktu zadej počet a klikni „Dám“.', by: 'zadal',
+      vRaw: 'Suroviny', vInter: 'Meziprodukty', vList: 'Kdo co dá a poptávky', pledged: 'Slíbeno', left: 'Zbývá', leftInter: 'Vyrobit ze surovin', mine: 'Moje',
+      give: 'Dám', change: 'Změnit', cancelMine: 'Zrušit můj příspěvek', giveTitle: n => (n === null ? 'Batoh není načtený' : `Volné ve tvém batohu: ${n} ks`),
+      barTitle: (a, b) => `Slíbeno ${a}, už nasbíráno ${b}`, promisedPct: 'slíbeno', readyPct: 'nasbíráno', extra: n => `navíc ${n}`,
+      hasAll: 'má všechno', gathers: (a, b) => `sbírá, má ${a} z ${b}`, onMarket: 'poptávka je na trhu', handed: 'odevzdáno', readyState: '✓ připraveno',
+      noTrade: 'nejde přes trh', noTradeTitle: 'Hra tuto položku na trhu nepovolí. Může ji dát jen ten, kdo výrobek sám vyrábí.',
+      enterQty: 'Zadej počet kusů.', pledgeSaved: n => `Zapsáno: dáš ${n} ks.`, pledgeCut: n => `Zbývalo už jen ${n} ks, zapsalo se ${n}.`, pledgeGone: 'Příspěvek je zrušený.',
+      whyFull: 'Tuto položku mezitím celou slíbil někdo jiný.', whyGoal: 'Tento cíl už neexistuje.', whyGone: 'Tento příspěvek už neexistuje.', whyQty: 'Hráč mezitím změnil počet. Podívej se na nový seznam.',
+      whyState: by => (by ? `Poptávku už zadal ${by}.` : 'Stav se mezitím změnil. Podívej se na nový seznam.'),
+      pledgeUpdate: 'Pro příspěvky a poptávky je třeba aktualizovat týmový skript na verzi 6.',
+      player: 'Hráč', pItem: 'Položka', pPrice: 'Cena', pState: 'Stav', emptyList: 'Zatím nikdo nic neslíbil.', yours: 'tvoje',
+      order: 'Poptávka', orderTitle: 'Zadat na trh poptávku na tento počet za nejnižší povolenou cenu', orderNext: n => `Zadat další poptávku (připraveno ${n})`, orderNone: 'Nic k zadání',
+      orderEarly: (name, a, b) => `${name} má zatím ${a} z ${b} ks. Zadat poptávku na ${b} ks i tak?`, orderOk: (what, price, fee) => `Poptávka je na trhu: ${what} za $${price} (poplatek $${fee}).`,
+      orderFail: msg => `Hra poptávku nepřijala: ${msg}`, orderUnknown: 'Hra neodpověděla. Podívej se ve hře na Trh → Chci koupit, jestli tam poptávka je. Pokud ne, klikni na „vrátit“.', orderStuck: 'Hra poptávku nepřijala a stav se nepodařilo vrátit. Klikni u ní na „vrátit“.',
+      release: 'Uvolnit', releaseAsk: (name, what) => `Zrušit příspěvek hráče ${name}: ${what}?`, received: 'Převzato', receivedTitle: 'Zboží už mám', handedBtn: 'Odevzdal jsem', back: 'vrátit', backTitle: 'Vrátit mezi slíbené (poptávku ve hře to nezruší)', stateSaved: 'Uloženo.',
+      days: 'Trvání', dayN: n => `${n} ${n === 1 ? 'den' : n < 5 ? 'dny' : 'dní'}`, pay: 'Platba', cash: 'Hotovost', bank: 'Bankovní konto', rights: 'Kdo prodá', rTown: 'Jen moje město', rAlliance: 'Jen aliance', rAll: 'Kdokoliv',
+      atHome: (town) => `Jsi ve svém městě${town}. Částka poptávky se ti zablokuje, poplatek se nevrací.`, notHome: 'Poptávky jdou zadat jen ve vlastním městě. Jinde hra chce nuggety, proto je kalkulačka nezadá.',
+      checkMarket: 'Zkontrolovat trh', checkFail: 'Trh se nepodařilo načíst.', checked: 'Trh je zkontrolovaný.', offerGone: 'na trhu už není – dostal jsi to?', orderedBy: by => `na trhu, zadal ${by}`,
+      sumOrders: (n, price) => `${n} k zadání, celkem $${price}`, note: (name, what) => `Tým: ${name} – ${what}`, delGoalAsk: (name, n) => `Smazat cíl ${name}? Smaže se i seznam příspěvků (${n}). Poptávky, které jsou na trhu, tam zůstanou.`,
+      reservedNote: what => `V batohu se nepočítá, co patří týmu: ${what}.`, myGather: h => `moje příspěvky ≈ ${h} h`,
       silverTitle: 'Dnešní stříbrné práce', silverNone: 'Zatím žádné. Podívej se ve hře na mapu – kalkulačka si stříbrné a zlaté práce přečte z toho, co hra načte, a pošle je týmu.',
       silverFrom: (mine, team) => `z mé mapy ${mine} · od týmu ${team}`, silverOld: 'Pro sdílení stříbrných prací v týmu je třeba aktualizovat týmový skript na verzi 5.',
       silverJob: 'Práce', silverType: 'Druh', silverGives: 'Suroviny z plánu', silverWay: 'Cesta', silverS: 'stříbrná', silverG: 'zlatá',
@@ -428,12 +544,10 @@
     }
   }
 
-  // ---------- Tím: batohy a spoločné ciele cez Google tabuľku (iba po kliknutí, nie herný server) ----------
+  // ---------- Tím: spoločné ciele a príspevky cez Google tabuľku (nie herný server) ----------
   const teamConfig = () => GM_getValue('team', null);
   const teamCacheKey = `teamdata:${world}`;
   const loadTeam = () => GM_getValue(teamCacheKey, null);
-  const selKey = ch => `teamsel:${ch.key}`;
-  const loadSel = ch => GM_getValue(selKey(ch), []);
   let teamBusy = false;
   let teamMessage = { text: '', error: false };
 
@@ -492,24 +606,168 @@
     });
   }
 
+  // okText: text po úspechu, alebo funkcia(data) → text či { text, error }. Vráti odpoveď tímu, pri chybe null.
   async function teamCall(body, okText) {
-    if (teamBusy || !teamConfig()) return;
+    if (teamBusy || !teamConfig()) return null;
     teamBusy = true;
     setTeamMessage(t('teamWorking'));
     renderTeam();
-    // Strieborné práce idú v tej istej požiadavke do Google (žiadna ďalšia požiadavka).
+    // Strieborné práce a nazbierané počty idú v tej istej požiadavke do Google (žiadna ďalšia požiadavka).
     const silverOut = silverPayload();
+    const ready = readyPayload();
+    if (ready) readySentAt = Date.now();
+    let data = null;
     try {
-      const data = await teamRequest({ ...body, day: silverDay(), ...(silverOut ? { silver: silverOut.payload } : {}) });
-      GM_setValue(teamCacheKey, { ts: Date.now(), players: data.players || [], goals: data.goals || [], claims: data.claims ?? null });
+      data = await teamRequest({ ...body, day: silverDay(), ...(silverOut ? { silver: silverOut.payload } : {}), ...(ready ? { ready } : {}) });
+      GM_setValue(teamCacheKey, { ts: Date.now(), goals: data.goals || [], pledges: data.pledges ?? null });
       silverFromTeam(data, silverOut);
-      setTeamMessage(okText);
+      const message = typeof okText === 'function' ? okText(data) : okText;
+      setTeamMessage(message.text ?? message, !!message.error);
     } catch (error) {
+      data = null;
       setTeamMessage(error.message || t('teamFail'), true);
     } finally {
       teamBusy = false;
       renderTeam();
       renderResults();
+    }
+    return data;
+  }
+
+  // ---------- Príspevky: čo som prisľúbil a koľko z toho už mám ----------
+  const cachedPledges = () => loadTeam()?.pledges || [];
+  const goalPledges = () => {
+    const goals = new Set((loadTeam()?.goals || []).map(g => g.id));
+    return cachedPledges().filter(p => goals.has(p.goal));
+  };
+  let readySentAt = 0;
+
+  // Tímu sa posielajú iba počty pri mojich príspevkoch (najviac toľko, koľko som prisľúbil), nikdy celý batoh.
+  function readyPayload() {
+    const ch = character();
+    const bag = bagReader();
+    if (!ch || !bag) return null;
+    const mine = goalPledges().filter(p => p.player === ch.id);
+    const now = Pledge.allocate(mine, bag);
+    const have = mine.filter(p => now.has(p.id) && now.get(p.id) !== p.have).map(p => [p.id, now.get(p.id)]);
+    return have.length ? { player: ch.id, have } : null;
+  }
+
+  // Čo v mojom batohu patrí tímu (do Môjho plánu sa to neráta).
+  const reservedItems = ch => (ch && teamConfig() ? Pledge.reserved(goalPledges(), ch.id) : new Map());
+
+  // Dôvod, prečo tímový skript zmenu neurobil.
+  function whyNot(outcome) {
+    const why = outcome?.why;
+    if (why === 'state') return t('whyState')(outcome.by);
+    return t({ full: 'whyFull', goal: 'whyGoal', gone: 'whyGone', qty: 'whyQty' }[why] || 'teamFail');
+  }
+  const outcomeText = ok => data => (data.outcome?.done ? (typeof ok === 'function' ? ok(data.outcome) : ok) : { text: whyNot(data.outcome), error: true });
+  const me = ch => ({ id: ch.id, name: ch.name, level: ch.level });
+
+  function setMyPledge(ch, goal, item, qty, need) {
+    const bag = bagReader();
+    // Koľko z nového počtu už mám, po odrátaní ostatných mojich príspevkov.
+    const mine = goalPledges().filter(p => p.player === ch.id && !(p.goal === goal && p.item === item && p.state === 'open'));
+    const have = bag ? Pledge.allocate([...mine, { id: '~', goal, item, qty, state: 'open', ts: Infinity }], bag).get('~') : 0;
+    return teamCall({ action: 'pledge', goal, item, qty, need, have, player: me(ch) },
+      outcomeText(o => (!o.qty ? t('pledgeGone') : o.cut ? { text: t('pledgeCut')(fmt(o.qty)), error: true } : t('pledgeSaved')(fmt(o.qty)))));
+  }
+  const setPledgeState = (ch, p, to, okText = t('stateSaved')) =>
+    teamCall({ action: 'pledge-state', id: p.id, from: p.state, to, qty: p.qty, player: me(ch) }, outcomeText(okText));
+
+  // ---------- Poptávky na trh („Chci koupit“) ----------
+  // Jedno kliknutie = jedna poptávka, rovnaká požiadavka ako z herného dialógu „Koupit předmět?“.
+  const MARKET_DEFAULT = { days: '7', bidtype: '0', rights: '0' };
+  const marketSet = () => ({ ...MARKET_DEFAULT, ...GM_getValue('market', {}) });
+  const gameItem = id => game.ItemManager?.get?.(id) || null;
+  const tradable = id => gameItem(id)?.auctionable !== false;
+  const orderPrice = p => Pledge.price(gameItem(p.item)?.sell_price, p.qty);
+  const pledgeText = p => `${nameOf(p.item).trim()} ${fmt(p.qty)} ${t('pcs')}`;
+  function atHome() {
+    const home = game.Character?.homeTown;
+    const pos = game.Character?.position;
+    return !!(home?.town_id && pos && Number(pos.x) === Number(home.x) && Number(pos.y) === Number(home.y));
+  }
+  let ordering = false;
+  let ownOffers = null;
+
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  async function teamIdle() { while (teamBusy) await sleep(150); }
+
+  // Odpoveď hry: { ok, msg }; ak neprišla, { unknown: true } – vtedy nevieme, či poptávka vznikla.
+  function putUp(p, ch) {
+    const m = marketSet();
+    const offer = {
+      town_id: game.Character.homeTown.town_id, item_id: p.item, itemcount: p.qty, auctioncount: 1,
+      sellrights: Number(m.rights), auctionlength: Number(m.days),
+      description: t('note')(p.name, pledgeText(p)).slice(0, 200), direction: 'BUY', bidtype: Number(m.bidtype), maxprice: orderPrice(p)
+    };
+    return new Promise(resolve => {
+      const timer = setTimeout(() => resolve({ unknown: true }), 20000);
+      const done = result => { clearTimeout(timer); resolve(result); };
+      try {
+        const call = game.Ajax.remoteCall('building_market', 'putup', offer, resp => {
+          if (!resp) done({ unknown: true });
+          else if (resp.error) done({ ok: false, msg: String(resp.msg || '?') });
+          else done({ ok: true, msg: resp.msg || {} });
+        });
+        call?.fail?.(() => done({ unknown: true }));
+      } catch (error) {
+        done({ ok: false, msg: error.message });
+      }
+    });
+  }
+
+  // Najprv sa poptávka zapíše v tíme (aby ju nezadal aj niekto iný), potom sa zadá v hre. Ak ju hra odmietne, zápis sa vráti.
+  async function placeOrder(p) {
+    const ch = character();
+    if (ordering || teamBusy || !ch || p.state !== 'open' || p.player === ch.id || !tradable(p.item)) return;
+    if (!atHome()) { setTeamMessage(t('notHome'), true); renderTeam(); return; }
+    const ready = Pledge.ready(p);
+    if (ready < p.qty && !window.confirm(t('orderEarly')(p.name, fmt(ready), fmt(p.qty)))) return;
+    ordering = true;
+    try {
+      const reserved = await setPledgeState(ch, p, 'market', t('teamWorking'));
+      if (!reserved?.outcome?.done) return;
+      const result = await putUp(p, ch);
+      await teamIdle();
+      if (result.ok) {
+        const { money, deposit, costs } = result.msg;
+        try {
+          if (money !== undefined) game.Character.setMoney?.(money);
+          if (deposit !== undefined) game.Character.setDeposit?.(deposit);
+        } catch { /* hra si sumy načíta sama */ }
+        ownOffers = null;
+        setTeamMessage(t('orderOk')(`${p.name}, ${pledgeText(p)}`, fmt(orderPrice(p)), fmt(Number(costs) || 0)));
+      } else if (result.unknown) {
+        setTeamMessage(t('orderUnknown'), true);
+      } else {
+        const back = await setPledgeState(ch, { ...p, state: 'market' }, 'open');
+        setTeamMessage(back?.outcome?.done ? t('orderFail')(result.msg) : `${t('orderStuck')} (${result.msg})`, true);
+      }
+    } finally {
+      ordering = false;
+      renderTeam();
+    }
+  }
+
+  // Jedna požiadavka na hru (moje poptávky na trhu), iba po kliknutí na Skontrolovať trh.
+  async function checkMarket() {
+    const town = game.Character?.homeTown?.town_id;
+    if (ordering || !town) return;
+    ordering = true;
+    renderTeam();
+    try {
+      const result = await readGame(done => game.Ajax.remoteCall('building_market', 'get_own_buy_offers', { town_id: town }, done));
+      if (!Array.isArray(result.msg)) throw new Error('no offers');
+      ownOffers = result.msg;
+      setTeamMessage(t('checked'));
+    } catch {
+      setTeamMessage(t('checkFail'), true);
+    } finally {
+      ordering = false;
+      renderTeam();
     }
   }
 
@@ -678,75 +936,34 @@
     const changed = harvestSilver();
     if (changed && isOpen()) { renderResults(); renderTeam(); }
     const s = loadSilver();
-    if (teamConfig() && !teamBusy && (s.teamVersion || 0) >= SILVER_TEAM_VERSION && silverPayload() &&
-        Date.now() - (s.sharedAt || 0) > SILVER_SHARE_EVERY) {
+    if (!teamConfig() || teamBusy || ordering) return;
+    if ((s.teamVersion || 0) >= SILVER_TEAM_VERSION && silverPayload() && Date.now() - (s.sharedAt || 0) > SILVER_SHARE_EVERY) {
       teamCall({ action: 'team' }, t('silverShared'));
+    } else if (Date.now() - readySentAt > SILVER_SHARE_EVERY && readyPayload()) {
+      // Nazbieral som niečo z toho, čo som prisľúbil: tím to uvidí (najviac raz za 10 minút).
+      teamCall({ action: 'team' }, t('teamLoaded'));
     }
   }
 
-  function myInventory() {
-    const bag = bagReader();
-    if (!bag) return null;
-    const inv = {};
-    for (const id of Object.keys(DATA.items)) {
-      const n = bag(Number(id));
-      if (n > 0) inv[id] = n;
-    }
-    return inv;
-  }
-
-  // Zdieľanie je dobrovoľné: batoh sa posiela iba so zaškrtnutým „Zdieľať môj batoh s tímom“.
-  const shareKey = ch => `share:${ch.key}`;
+  // Do verzie 3.8 sa dal zdieľať celý batoh. Už sa nepoužíva: ak ho tím ešte má, pri prvom spojení sa z neho zmaže.
   const sharedKey = ch => `shared:${ch.key}`;
-  const sharing = ch => !!GM_getValue(shareKey(ch), false);
-  const SHARE_EVERY = 10 * 60000;
   const LOAD_EVERY = 2 * 60000;
-  const invHash = inv => JSON.stringify(inv);
 
   async function syncTeam() {
     const ch = character();
     if (!ch) return;
-    const player = { id: ch.id, name: ch.name, level: ch.level };
-    if (!sharing(ch)) {
-      const wasShared = GM_getValue(sharedKey(ch), null);
-      await teamCall(wasShared ? { action: 'unshare', player } : { action: 'team' }, t('teamLoaded'));
-      if (wasShared && !teamMessage.error) GM_setValue(sharedKey(ch), null);
-      renderTeam();
-      return;
-    }
-    const inv = myInventory();
-    if (!inv) {
-      await teamCall({ action: 'team' }, t('teamLoadedNoBag'));
-      return;
-    }
-    await teamCall({ action: 'sync', player, inv }, t('teamSynced'));
-    if (!teamMessage.error) GM_setValue(sharedKey(ch), { ts: Date.now(), hash: invHash(inv) });
-    renderTeam();
+    const wasShared = GM_getValue(sharedKey(ch), null);
+    const data = await teamCall(wasShared ? { action: 'unshare', player: me(ch) } : { action: 'team' }, t('teamLoaded'));
+    if (data && wasShared) GM_setValue(sharedKey(ch), null);
   }
 
-  // Pri otvorení kalkulačky: so zdieľaním pošle batoh, ak sa zmenil alebo prešlo 10 minút,
-  // inak načíta tím, ak je starší ako 2 minúty. Najviac jedna požiadavka do Google, herný server nič.
+  // Pri otvorení kalkulačky: načíta tím, ak je starší ako 2 minúty alebo sa zmenilo, koľko z prisľúbeného mám.
+  // Najviac jedna požiadavka do Google, herný server nič.
   function autoTeam() {
     const ch = character();
     if (!ch || !teamConfig() || teamBusy) return;
-    if (sharing(ch)) {
-      const inv = myInventory();
-      const last = GM_getValue(sharedKey(ch), null);
-      if (inv && (!last || last.hash !== invHash(inv) || Date.now() - last.ts > SHARE_EVERY)) {
-        syncTeam();
-        return;
-      }
-    }
     const data = loadTeam();
-    if (!data || Date.now() - data.ts > LOAD_EVERY) teamCall({ action: 'team' }, t('teamLoaded'));
-  }
-
-  // Vybraní spoluhráči (bez mňa) z posledného načítania tímu.
-  function teammates(ch) {
-    const data = loadTeam();
-    if (!data || !ch) return [];
-    const selected = new Set(loadSel(ch));
-    return data.players.filter(p => p.id !== ch.id && selected.has(p.id));
+    if (!data || data.pledges === undefined || Date.now() - data.ts > LOAD_EVERY || GM_getValue(sharedKey(ch), null) || readyPayload()) syncTeam();
   }
 
   // ---------- Rozhranie ----------
@@ -841,7 +1058,7 @@
       .twc .twc-gf .tw2gui_groupframe_content_pane { position: relative; height: auto !important; padding: 6px 10px; }
       /* Pozadie okna hry je jeden obrázok s pevnou veľkosťou; roztiahne sa na celé okno (bez skladania). */
       .twcalc-win .tw2gui_window_inset { background-size: 100% 100% !important; background-repeat: no-repeat !important; background-position: 0 0 !important; }
-      /* Rozloženie v okne: horná časť (postava, výber; pri tíme zdieľanie a hráči) stojí, tabuľky sa rolujú samy. */
+      /* Rozloženie v okne: horná časť (postava, výber; pri tíme stav spojenia) stojí, tabuľky sa rolujú samy. */
       .twc.twc-in-window { height: 100%; box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden; padding: 14px 8px 6px; }
       .twc.twc-in-window > #twc-pane-plan, .twc.twc-in-window > #twc-pane-team { flex: 1; min-height: 0; display: flex; flex-direction: column; }
       .twc.twc-in-window .twc-plan-top, .twc.twc-in-window #twc-plan, .twc.twc-in-window #twc-summary,
@@ -942,7 +1159,7 @@
       .twc table tbody tr { background: ${img('table/table_row.png')} 50% 100% / 100% 100% no-repeat; }
       /* Všetky riadky vo všetkých tabuľkách majú rovnakú výšku; pozadie riadku siaha až po okraj tabuľky. */
       .twc table tbody td { padding: 0 8px; height: 34px; box-sizing: border-box; line-height: 14px; vertical-align: middle; }
-      .twc input[data-qty] { width: 56px; height: 20px; box-sizing: border-box; padding: 0 4px; text-align: right; font: 12px Arial, sans-serif;
+      .twc input[data-qty], .twc input[data-pledge] { width: 56px; height: 20px; box-sizing: border-box; padding: 0 4px; text-align: right; font: 12px Arial, sans-serif;
         border: 1px solid #8b6b3f; border-radius: 3px; background: #f7efd9; color: #000; box-shadow: inset 0 1px 2px rgba(0,0,0,.25); }
       .twc .twc-teammsg { margin: 8px 2px 2px; }
       .twc td.job { white-space: nowrap; max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
@@ -976,16 +1193,13 @@
       .twc details { margin-top: 6px; }
       .twc summary { cursor: pointer; font-weight: bold; }
       .twc h4 { margin: 10px 0 4px; font: bold 14px Georgia, 'Times New Roman', serif; color: #3b2a14; }
-      .twc #twc-team .players { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 6px 0 10px; }
-      .twc #twc-team .players label, .twc #twc-team .share { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
-      .twc #twc-team .share { margin-bottom: 8px; }
       .twc #twc-team .goaladd { margin-top: 8px; }
       .twc .goal { background: ${img('groupframe/groupframe_bg.jpg?12')}; border: 1px solid #a8885a; border-radius: 4px;
         padding: 8px 10px; margin: 8px 0; box-shadow: inset 0 0 6px rgba(90, 60, 20, .25); }
       .twc details.goal > summary { list-style: none; cursor: pointer; font-weight: normal; }
       .twc details.goal > summary::-webkit-details-marker { display: none; }
-      .twc details.goal > summary .goalhead b:first-child::before { content: '▸ '; color: #5b3a12; }
-      .twc details.goal[open] > summary .goalhead b:first-child::before { content: '▾ '; }
+      .twc details.goal > summary .goalhead > b:first-child::before { content: '▸ '; color: #5b3a12; }
+      .twc details.goal[open] > summary .goalhead > b:first-child::before { content: '▾ '; }
       .twc .goalhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
       .twc .goalhead .pct { font: bold 15px Georgia, serif; color: #5b3a12; }
       .twc .bar { display: block; height: 8px; background: rgba(90, 60, 20, .2); border: 1px solid #8b6b3f; border-radius: 4px; overflow: hidden; margin: 5px 0 2px; }
@@ -994,11 +1208,26 @@
       .twc td.prog { min-width: 70px; }
       .twc td.prog .bar { margin: 2px 0 0; }
       .twc td.prog small { color: #5b4a35; font-size: 10px; }
-      .twc .claim small { color: #3b2a14; font-size: 11px; }
-      .twc .claimline { font-size: 11px; color: #5b4a35; margin-top: 2px; }
+      /* Dvojfarebný pruh: svetlá časť = prisľúbené, tmavá = už nazbierané. */
+      .twc .bar.two { position: relative; }
+      .twc .bar.two i { position: absolute; left: 0; top: 0; background: linear-gradient(#7fb35a, #3f7a24); }
+      .twc .bar.two i.prom { background: linear-gradient(#ecc98a, #cf9f55); }
+      .twc .twc-views { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0 0; }
+      .twc .twc-views button, .twc button.twc-mini { border: 1px solid #8b6b3f; background: rgba(255, 255, 255, .35); color: #3b2a14; border-radius: 3px;
+        padding: 2px 8px; cursor: pointer; font: 12px Arial, sans-serif; white-space: nowrap; }
+      .twc .twc-views button[aria-pressed="true"] { background: #5b3a12; color: #f2dfa7; }
+      .twc button.twc-mini { background: linear-gradient(#f7efd9, #dcc391); }
+      .twc button.twc-mini:hover:not(:disabled) { background: linear-gradient(#fff8e6, #e8d3a6); }
+      .twc button.twc-mini:disabled { opacity: .5; cursor: default; }
+      .twc .twc-mine { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+      .twc .twc-market { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 8px 2px 4px; }
+      .twc .twc-market label { display: inline-flex; align-items: center; gap: 6px; }
+      .twc .twc-acts { white-space: nowrap; text-align: right; }
+      .twc tr.mine td:first-child { font-weight: bold; }
+      .twc tr.st-done td { color: #6e6152; }
+      .twc .st-ok { color: #2f6b1f; font-weight: bold; }
       .twc small.who { display: block; color: #6e6152; font-size: 10px; font-weight: normal; line-height: 1.2; }
       .twc table.comp { margin-top: 6px; }
-      .twc .goal-inter > summary { margin: 6px 0; color: #5b3a12; }
       .twc table.comp td { padding: 0 8px; }
       .twc table.comp td.profession { text-align: center; font-style: italic; text-transform: lowercase; }
       .twc table.comp td:first-child { white-space: nowrap; max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
@@ -1207,7 +1436,7 @@
     syncQueued = true;
     requestAnimationFrame(() => { syncQueued = false; try { syncWidths(); } catch { /* ignorovať */ } });
   }
-  // Ciele tímu sa rolujú v hernom posuvníku; údaje o zdieľaní a hráčoch hore ostávajú.
+  // Ciele tímu sa rolujú v hernom posuvníku; stav spojenia hore ostáva.
   function skinGoals() {
     const box = root.querySelector('.twc-team-goals');
     const G = gui();
@@ -1237,7 +1466,7 @@
     try {
       root.querySelectorAll('button.btn').forEach(skinButton);
       root.querySelectorAll('select:not(#twc-product, .twc-native-select)').forEach(skinSelect);
-      root.querySelectorAll('input[type=number]:not([data-qty])').forEach(skinNumber);
+      root.querySelectorAll('input[type=number]:not([data-qty], [data-pledge])').forEach(skinNumber);
       root.querySelectorAll('input[type=checkbox]').forEach(skinCheckbox);
       root.querySelectorAll('table').forEach(skinTable);
       skinGoals();
@@ -1369,8 +1598,9 @@
     const warn = $('bagwarn');
     warn.hidden = !!own;
     warn.textContent = t('bagMissing');
-    // Môj plán ráta iba môj batoh; tímové batohy sú na karte Tím.
-    const bag = own;
+    // Môj plán ráta iba môj batoh bez toho, čo patrí tímu (prisľúbené alebo pre tím prevzaté).
+    const reserved = reservedItems(ch);
+    const bag = own ? id => Math.max(0, own(id) - (reserved.get(id) || 0)) : null;
     const haveTitle = () => '';
     const haveLabel = t('have');
 
@@ -1393,6 +1623,8 @@
     const sum = $('summary');
     const res = $('results');
     const silverBox = renderSilver(result.raws);
+    const taken = own ? [...result.raws, ...result.inter].map(r => [r.id, Math.min(own(r.id), reserved.get(r.id) || 0)]).filter(([, n]) => n > 0) : [];
+    const reservedBox = taken.length ? `<div class="muted twc-reserved">${escapeHtml(t('reservedNote')(taken.map(([id, n]) => `${nameOf(id).trim()} ${fmt(n)}`).join(', ')))}</div>` : '';
     if (!result.raws.length && !result.inter.length) {
       sum.innerHTML = '';
       res.innerHTML = (filter.value ? `<div class="muted">${t('noPlanRaws')}</div>` : '') + silverBox;
@@ -1453,7 +1685,7 @@
         <td class="n miss">${r.craft ? fmt(r.craft) : '✓'}</td>
         <td>${escapeHtml(professionName(r.id))}</td></tr>`).join('');
 
-    res.innerHTML = `
+    res.innerHTML = `${reservedBox}
       ${rows ? `<table class="twc-scroll twc-fill twc-center">
         <thead><tr><th>${t('raw')}</th><th class="n">${t('need')}</th><th class="n">${haveLabel}</th>
           ${sortHeader('missing', 'miss')}<th class="n">${t('chance')}</th>
@@ -1591,17 +1823,35 @@
     if (full.length <= 5) return full;
     return (full.split(/\s+/)[0] || full).slice(0, 5);
   };
+  // Zobrazenie cieľa: suroviny, medziprodukty, alebo zoznam (kto čo dá) s poptávkami.
+  const goalView = new Map();
+  // Rozpísaný počet v poli „Moje“ prežije prekreslenie.
+  const pledgeDraft = new Map();
+  const canCraft = goal => Number(game.Character?.professionId) === Calc.product(goal.item)?.prof;
+  // Čo sa dá v cieli zadať ako poptávka: cudzie otvorené príspevky, ktoré hra na trhu povolí.
+  const ordersOf = (goalId, ch) => cachedPledges().filter(p => p.goal === goalId && p.state === 'open' && p.player !== ch?.id && tradable(p.item));
+
+  function submitPledge(key) {
+    const ch = character();
+    const input = [...panelSel('input[data-pledge]')].find(x => x.dataset.pledge === key);
+    if (!ch || !input || teamBusy || ordering) return;
+    const [goal, item] = key.split('|');
+    const qty = Math.floor(Number(input.value));
+    if (!(qty >= 1)) {
+      setTeamMessage(t('enterQty'), true);
+      renderTeam();
+      return;
+    }
+    pledgeDraft.delete(key);
+    setMyPledge(ch, goal, Number(item), qty, Number(input.dataset.need));
+  }
+
   function renderTeam() {
     const ch = character();
     const config = teamConfig();
     const data = loadTeam();
     const box = $('team');
-    const openGoalIntermediates = new Set([...box.querySelectorAll('.goal-inter[open]')]
-      .map(details => details.dataset.goalInter));
-    const others = (data?.players || []).filter(p => !ch || p.id !== ch.id);
-    const selected = new Set(ch ? loadSel(ch) : []);
-    const chosen = others.filter(p => selected.has(p.id));
-    $('tabteam').textContent = t('team') + (chosen.length ? ` (${chosen.length + 1})` : '');
+    $('tabteam').textContent = t('team');
     const msg = teamMessage.text
       ? `<div class="twc-teammsg ${teamMessage.error ? 'error' : 'muted'}" aria-live="polite">${escapeHtml(teamMessage.text)}</div>` : '';
     if (!config) {
@@ -1609,148 +1859,154 @@
         <button class="btn" type="button" data-team="connect">${t('connect')}</button>${msg}`;
       return;
     }
-    const players = others.length
-      ? `<div class="players">${others.map(p => `<label title="${t('updated')} ${escapeHtml(shortDate(p.ts))}">
-          <input type="checkbox" data-player="${escapeHtml(p.id)}" ${selected.has(p.id) ? 'checked' : ''}>
-          <span title="${escapeHtml(p.name)}">${escapeHtml(shortName(p.name))}</span> <span class="muted">(${t('level')} ${p.level}, ${escapeHtml(shortDate(p.ts))})</span></label>`).join('')}</div>`
-      : `<div class="muted">${t('nobody')}</div>`;
-
+    const focused = box.contains(document.activeElement) ? document.activeElement.dataset.pledge : undefined;
+    const busy = teamBusy || ordering;
+    const off = busy ? 'disabled' : '';
     const own = bagReader();
     const store = ch ? loadStore(ch) : null;
     const silverNow = silverJobs();
-    const people = [{ name: t('me'), count: id => (own ? own(id) : 0) },
-      ...chosen.map(p => ({ name: shortName(p.name), count: id => Number(p.inv?.[id]) || 0 }))];
-    const pct = (have, need) => (need > 0 ? Math.min(1, have / need) : 1);
-    const bar = f => `<span class="bar ${f >= 1 ? 'done' : ''}"><i style="width:${Math.round(f * 100)}%"></i></span>`;
-    const pctText = f => `${Math.floor(f * 100)} %`;
-    // Kto koľko prispel: malým sivým písmom, iba nenulové počty.
-    const who = id => {
-      const parts = people.map(p => [p.name, p.count(id)]).filter(([, n]) => n > 0);
-      return parts.length ? `<small class="who">${parts.map(([n, c]) => `${escapeHtml(n)} ${fmt(c)}`).join(' · ')}</small>` : '';
-    };
-    const teamHave = id => people.reduce((sum, p) => sum + p.count(id), 0);
-    const claims = data?.claims;
-    // „Beriem“: kto si položku v cieli zobral; moje meno je zvýraznené, tlačidlo prepína.
-    const claimCell = (goalId, id) => {
-      if (!Array.isArray(claims) || !ch) return '';
-      const list = claims.filter(c => c.goal === goalId && c.item === id);
-      const mine = list.some(c => c.player === ch.id);
-      const names = list.map(c => (c.player === ch.id ? `<b>${escapeHtml(t('me'))}</b>` : `<span title="${escapeHtml(c.name)}">${escapeHtml(shortName(c.name))}</span>`)).join(', ');
-      return `<span class="claim">${names ? `<small>${names}</small> ` : ''}<button class="link" type="button"
-        data-claim="${escapeHtml(goalId)}" data-item="${id}" data-on="${mine ? 0 : 1}" ${teamBusy ? 'disabled' : ''}>${mine ? t('unclaim') : t('claim')}</button></span>`;
-    };
+    const reserved = reservedItems(ch);
+    const canPledge = !!ch && Array.isArray(data?.pledges);
+    const pledges = goalPledges();
+    const pctText = f => `${Math.floor(f * 100 + 1e-9)} %`;
+    const bar = (promised, ready) => `<span class="bar two" title="${escapeHtml(t('barTitle')(pctText(promised), pctText(ready)))}"><i class="prom" style="width:${Math.round(promised * 100)}%"></i><i style="width:${Math.round(ready * 100)}%"></i></span>`;
+    const part = (n, need) => (need > 0 ? Math.min(1, n / need) : 1);
+    const stateTitle = p => (p.state === 'done' ? t('handed') : p.state === 'market' ? t('onMarket')
+      : p.have >= p.qty ? t('hasAll') : t('gathers')(fmt(p.have), fmt(p.qty)));
+    // Kto koľko prisľúbil: malým písmom; ✓ = už to má alebo odovzdal, inak koľko z toho má.
+    const who = list => (list.length ? `<small class="who">${list.map(p => `<span title="${escapeHtml(`${p.name}: ${stateTitle(p)}`)}">${
+      p.player === ch?.id ? `<b>${escapeHtml(t('me'))}</b>` : escapeHtml(shortName(p.name))} ${fmt(p.qty)}${Pledge.ready(p) >= p.qty ? ' ✓' : ` (${fmt(p.have)})`}</span>`).join(' · ')}</small>` : '');
     const myHoursFor = (id, missing) => {
       if (!ch || missing <= 0 || !DATA.raws[id]) return 0;
       return Calc.hoursFor(missing, Calc.bestJob(id, store, ch.level, silverNow).rate) ?? 0;
     };
+    // Surovina, ktorú sa dá dnes zbierať na striebornej (zlatej) práci: ikona so strieborným rámom a ★,
+    // pod názvom práca a čas cesty. Klik na ikonu alebo prácu posunie mapu na najbližšie miesto.
+    const itemName = (id, wanted) => {
+      const place = wanted && DATA.raws[id]
+        ? nearestSilverFor(id, ch ? Calc.bestJob(id, store, ch.level, silverNow).jobId : null) : null;
+      if (!place) return `<span class="twc-iname">${ico(id)}<span>${escapeHtml(nameOf(id))}</span></span>`;
+      const gold = place.type === 'g' ? ' gold' : '';
+      const job = game.JobList?.getJobById?.(place.id)?.name || (DATA.jobs[place.id] ? jobName(place.id) : String(place.id));
+      const title = escapeHtml(T[lang].silverStar(job, fmtWay(place.way), place.type === 'g'));
+      const go = `data-silver-go="${place.x},${place.y}"`;
+      return `<span class="twc-iname"><button type="button" class="twc-silver-ico${gold}" ${go} title="${title}">${ico(id)}<i aria-hidden="true">★</i></button>
+        <span>${escapeHtml(nameOf(id))}<button type="button" class="twc-silverline${gold}" ${go} title="${title}">★ ${escapeHtml(job)} · ${fmtWay(place.way)}</button></span></span>`;
+    };
+
+    // Pole „Moje“: koľko z tejto položky dám ja. Predvyplní sa tým, čo mám voľné v batohu.
+    const mineCell = (g, row, list) => {
+      if (!canPledge) return '';
+      if (!tradable(row.id) && !canCraft(g)) return `<small class="muted" title="${escapeHtml(t('noTradeTitle'))}">${t('noTrade')}</small>`;
+      const key = `${g.id}|${row.id}`;
+      const my = list.find(p => p.player === ch.id && p.state === 'open');
+      const max = Math.max(0, row.need - row.pledged + (my?.qty || 0));
+      if (!max && !my) return '<span class="st-ok">✓</span>';
+      const free = own ? Math.max(0, own(row.id) - (reserved.get(row.id) || 0) + (my?.qty || 0)) : null;
+      const value = pledgeDraft.get(key) ?? my?.qty ?? (free ? Math.min(free, max) : '');
+      return `<span class="twc-mine"><input type="number" min="1" max="${max}" step="1" value="${escapeHtml(value)}" placeholder="${t('pcs')}" data-pledge="${escapeHtml(key)}" data-need="${row.need}"
+          title="${escapeHtml(t('giveTitle')(free === null ? null : fmt(free)))}" aria-label="${escapeHtml(`${t('give')}: ${nameOf(row.id)}`)}">
+        <button type="button" class="twc-mini" data-give="${escapeHtml(key)}" ${off}>${t(my ? 'change' : 'give')}</button>${my
+          ? `<button class="x" type="button" data-pact="del" data-p="${escapeHtml(my.id)}" title="${t('cancelMine')}" aria-label="${t('cancelMine')}" ${off}>×</button>` : ''}</span>`;
+    };
+    const openFirst = (a, b) => Number(a.left === 0) - Number(b.left === 0) || nameOf(a.id).localeCompare(nameOf(b.id));
+    const itemTable = (g, rows, all, isInter) => `<table class="comp"><thead><tr><th>${t(isInter ? 'inter' : 'raw')}</th><th class="n">${t('need')}</th>
+        <th class="n">${t('pledged')}</th><th class="n">${t(isInter ? 'leftInter' : 'left')}</th><th>${t('progress')}</th>
+        ${isInter ? `<th>${t('prof')}</th>` : ''}<th class="n">${t('mine')}</th></tr></thead><tbody>${rows.sort(openFirst).map(r => {
+      const list = all.filter(p => p.item === r.id);
+      return `<tr class="${r.left ? '' : 'ok'}"><td title="${escapeHtml(nameOf(r.id))}">${itemName(r.id, !isInter && r.ready < r.need)}</td>
+        <td class="n">${fmt(r.need)}</td>
+        <td class="n"><b>${fmt(r.pledged)}</b>${r.extra ? ` <small class="muted">(${escapeHtml(t('extra')(fmt(r.extra)))})</small>` : ''}${who(list)}</td>
+        <td class="n miss">${r.left ? fmt(r.left) : '✓'}</td>
+        <td class="prog">${bar(part(r.pledged, r.need), part(r.ready, r.need))}</td>
+        ${isInter ? `<td class="profession"><small class="who">${escapeHtml(professionName(r.id))}</small></td>` : ''}
+        <td class="n">${mineCell(g, r, list)}</td></tr>`;
+    }).join('')}</tbody></table>`;
+
+    // Zoznam: kto čo dá, v akom je to stave, a poptávky na trh (jeden riadok = jedna poptávka).
+    const listTable = (g, all) => {
+      if (!all.length) return `<div class="muted">${t('emptyList')}</div>`;
+      const m = marketSet();
+      const option = (value, label, key) => `<option value="${value}" ${m[key] === value ? 'selected' : ''}>${escapeHtml(label)}</option>`;
+      const select = (key, label, options) => `<label>${t(label)} <select data-mset="${key}">${options.map(([v, l]) => option(v, l, key)).join('')}</select></label>`;
+      const orders = ordersOf(g.id, ch);
+      const next = orders.filter(p => Pledge.ready(p) >= p.qty);
+      const home = atHome();
+      const town = game.Character?.homeTown?.town_name;
+      const mineOnMarket = all.filter(p => p.state === 'market' && p.byId === ch?.id);
+      const offers = ownOffers ? Pledge.matchOffers(cachedPledges().filter(p => p.state === 'market' && p.byId === ch?.id), ownOffers) : null;
+      const button = (p, act, label, title = '') => `<button type="button" class="twc-mini" data-pact="${act}" data-p="${escapeHtml(p.id)}" title="${escapeHtml(title)}" ${off}>${escapeHtml(label)}</button>`;
+      const link = (p, act, label, title = '') => `<button type="button" class="link" data-pact="${act}" data-p="${escapeHtml(p.id)}" title="${escapeHtml(title)}" ${off}>${escapeHtml(label)}</button>`;
+      const cross = p => `<button class="x" type="button" data-pact="del" data-p="${escapeHtml(p.id)}" title="${t(p.player === ch?.id ? 'cancelMine' : 'release')}" aria-label="${t(p.player === ch?.id ? 'cancelMine' : 'release')}" ${off}>×</button>`;
+      const rows = [...all].sort((a, b) => a.name.localeCompare(b.name) || a.player.localeCompare(b.player) || nameOf(a.item).localeCompare(nameOf(b.item)))
+        .map(p => {
+          const mine = p.player === ch?.id;
+          const iOrdered = p.byId && p.byId === ch?.id;
+          const trade = tradable(p.item);
+          let state, acts = '';
+          if (p.state === 'open') {
+            state = p.have >= p.qty ? `<span class="st-ok">${t('readyState')}</span>` : escapeHtml(t('gathers')(fmt(p.have), fmt(p.qty)));
+            if (!mine && !trade) state += `<small class="who" title="${escapeHtml(t('noTradeTitle'))}">${t('noTrade')}</small>`;
+            acts = (mine ? `<small class="muted">${t('yours')}</small>` : trade && home ? button(p, 'order', t('order'), t('orderTitle')) : '') + cross(p);
+          } else if (p.state === 'market') {
+            state = iOrdered && offers && !offers.has(p.id) ? `<b>${escapeHtml(t('offerGone'))}</b>` : escapeHtml(t('orderedBy')(iOrdered ? t('me') : p.by));
+            if (iOrdered) acts = button(p, 'done', t('received'), t('receivedTitle')) + ' ' + link(p, 'back', t('back'), t('backTitle'));
+            else if (mine) acts = button(p, 'done', t('handedBtn'));
+          } else {
+            state = `✔ ${t('handed')}`;
+            if (iOrdered) acts = link(p, 'back', t('back'), t('backTitle'));
+          }
+          return `<tr class="${mine ? 'mine' : ''} ${p.state === 'done' ? 'st-done' : ''}"><td title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</td>
+            <td>${itemName(p.item, false)}</td><td class="n"><b>${fmt(p.qty)}</b></td>
+            <td class="n">${trade ? `$${fmt(orderPrice(p))}` : '–'}</td><td>${state}</td><td class="twc-acts">${acts}</td></tr>`;
+        }).join('');
+      return `<div class="twc-market">
+          <button class="btn" type="button" data-next="${escapeHtml(g.id)}" ${!next.length || !home || busy ? 'disabled' : ''}>${escapeHtml(next.length ? t('orderNext')(next.length) : t('orderNone'))}</button>
+          ${mineOnMarket.length ? `<button class="btn" type="button" data-team="market-check" ${off}>${t('checkMarket')}</button>` : ''}
+          <span class="muted">${escapeHtml(t('sumOrders')(orders.length, fmt(orders.reduce((n, p) => n + orderPrice(p), 0))))}</span></div>
+        <div class="twc-market">${select('days', 'days', [1, 2, 3, 4, 5, 6, 7].map(n => [String(n), t('dayN')(n)]))}
+          ${select('bidtype', 'pay', [['0', t('cash')], ['1', t('bank')]])}
+          ${select('rights', 'rights', [['0', t('rTown')], ['1', t('rAlliance')], ...(game.Game?.marketFreeTradeEnabled ? [['2', t('rAll')]] : [])])}</div>
+        <div class="${home ? 'muted' : 'twc-warn'}">${escapeHtml(home ? t('atHome')(town ? ` (${town})` : '') : t('notHome'))}</div>
+        <table class="comp"><thead><tr><th>${t('player')}</th><th>${t('pItem')}</th><th class="n">${t('pcs')}</th><th class="n">${t('pPrice')}</th><th>${t('pState')}</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
+    };
 
     const goals = (data?.goals || []).filter(g => DATA.items[g.item]);
     const goalCards = goals.map(g => {
-      const product = Calc.product(g.item);
-      const done = teamHave(g.item);
-      const del = `<button class="x" type="button" data-goaldel="${escapeHtml(g.id)}" title="${t('delGoal')}" aria-label="${t('delGoal')}">×</button>`;
-      if (!product) {
-        const missing = Math.max(0, g.target - done);
-        const f = pct(done, g.target);
-        const h = myHoursFor(g.item, missing);
-        return { progress: f, html: `<div class="goal">
-          <div class="goalhead"><b>${escapeHtml(nameOf(g.item))}</b>
-            <span class="muted">${fmt(done)} / ${fmt(g.target)} ${t('pcs')}${missing ? ` · ${t('miss').toLowerCase()} ${fmt(missing)}` : ''}${h ? ` · ${escapeHtml(T[lang].myHours(fmtHours(h)))}` : ''}</span>
-            <span class="grow"></span><b class="pct">${pctText(f)}</b>${del}</div>
-          ${bar(f)}${who(g.item)}${claimCell(g.id, g.item) ? `<div class="claimline">${t('claimCol')}: ${claimCell(g.id, g.item)}</div>` : ''}</div>` };
-      }
-      // Výrobok: hlavný cieľ a pod ním medziprodukty a suroviny na všetky kusy cieľa (ako v pláne).
-      // Hotové výrobky v batohoch sa nerátajú, cieľ sa vyrába celý.
-      // Hotové medziprodukty tímu sa použijú prednostne, suroviny sa rátajú iba na tie, ktoré treba vyrobiť.
-      const remaining = g.target;
-      const entries = [{ id: g.item, qty: remaining }];
-      const full = Calc.explode(entries, null).rawNeed;
-      const { rawNeed, inter } = Calc.explode(entries, teamHave);
-      const incompleteFirst = (a, b) => Number(a.missing === 0) - Number(b.missing === 0) ||
-        nameOf(a.id).localeCompare(nameOf(b.id));
-      const interRows = inter.map(({ id, need, have, craft }) => ({ id, need, have, missing: craft, f: pct(have, need) }))
-        .sort(incompleteFirst);
-      const rawRows = [...rawNeed].map(([id, need]) => {
-        const have = teamHave(id);
-        return { id, need, have, missing: Math.max(0, need - have), f: pct(have, need) };
-      }).sort(incompleteFirst);
-      const hasClaims = Array.isArray(claims);
-      // Progres: aká časť surovín na zvyšné kusy je pokrytá (zásobou surovín alebo hotovými medziproduktmi).
-      const fullSum = [...full.values()].reduce((a, n) => a + n, 0);
-      const missSum = rawRows.reduce((a, c) => a + c.missing, 0);
-      const rawFrac = fullSum ? Math.max(0, 1 - missSum / fullSum) : 1;
-      const f = g.target ? rawFrac : 1;
-      const hours = rawRows.reduce((a, c) => a + myHoursFor(c.id, c.missing), 0);
-      // Surovina, ktorú sa dá dnes zbierať na striebornej (zlatej) práci: ikona so strieborným rámom a ★,
-      // pod názvom práca a čas cesty. Klik na ikonu alebo prácu posunie mapu na najbližšie miesto.
-      const silverName = (c, isIntermediate) => {
-        const place = !isIntermediate && c.missing > 0
-          ? nearestSilverFor(c.id, ch ? Calc.bestJob(c.id, store, ch.level, silverNow).jobId : null) : null;
-        const name = `<span>${escapeHtml(nameOf(c.id))}</span>`;
-        if (!place) return `<span class="twc-iname">${ico(c.id)}${name}</span>`;
-        const gold = place.type === 'g' ? ' gold' : '';
-        const job = game.JobList?.getJobById?.(place.id)?.name || (DATA.jobs[place.id] ? jobName(place.id) : String(place.id));
-        const title = escapeHtml(T[lang].silverStar(job, fmtWay(place.way), place.type === 'g'));
-        const go = `data-silver-go="${place.x},${place.y}"`;
-        return `<span class="twc-iname"><button type="button" class="twc-silver-ico${gold}" ${go} title="${title}">${ico(c.id)}<i aria-hidden="true">★</i></button>
-          <span>${escapeHtml(nameOf(c.id))}<button type="button" class="twc-silverline${gold}" ${go} title="${title}">★ ${escapeHtml(job)} · ${fmtWay(place.way)}</button></span></span>`;
-      };
-      const componentTable = (components, isIntermediate) => {
-        const lastColumn = isIntermediate ? 'prof' : hasClaims ? 'claimCol' : '';
-        const rows = components.map(c => `<tr class="${c.missing ? '' : 'ok'}">
-          <td>${silverName(c, isIntermediate)}</td>
-          <td class="n">${fmt(c.need)}</td>
-          <td class="n"><b>${fmt(c.have)}</b>${who(c.id)}</td>
-          <td class="n miss">${c.missing ? fmt(c.missing) : '✓'}</td>
-          <td class="prog">${bar(c.f)}<small>${pctText(c.f)}</small></td>
-          ${isIntermediate
-            ? `<td class="profession"><small class="who">${escapeHtml(professionName(c.id))}</small></td>`
-            : hasClaims ? `<td>${c.missing ? claimCell(g.id, c.id) : ''}</td>` : ''}</tr>`).join('');
-        return `<table class="comp"><thead><tr><th>${t(isIntermediate ? 'inter' : 'raw')}</th><th class="n">${t('need')}</th>
-          <th class="n">${t('teamHas')}</th><th class="n">${t('miss')}</th><th>${t('progress')}</th>
-          ${lastColumn ? `<th>${t(lastColumn)}</th>` : ''}</tr></thead><tbody>${rows}</tbody></table>`;
-      };
+      const v = Pledge.view(g, pledges);
+      const product = !!Calc.product(g.item);
+      const views = [['raw', t('vRaw'), v.raws.length], ...(v.inters.length ? [['inter', t('vInter'), v.inters.length]] : []), ['list', t('vList'), v.list.length]];
+      const current = views.some(([id]) => id === goalView.get(g.id)) ? goalView.get(g.id) : 'raw';
+      const hours = v.list.filter(p => p.player === ch?.id && p.state === 'open').reduce((n, p) => n + myHoursFor(p.item, p.qty - p.have), 0);
       const open = !closedGoals.has(g.id);
-      return { progress: f, html: `<details class="goal" data-goal="${escapeHtml(g.id)}" ${open ? 'open' : ''}><summary>
+      return { progress: v.ready, html: `<details class="goal" data-goal="${escapeHtml(g.id)}" ${open ? 'open' : ''}><summary>
         <div class="goalhead"><b>${escapeHtml(nameOf(g.item))} – ${fmt(g.target)} ${t('pcs')}</b>
-          <span class="muted">${[done ? escapeHtml(T[lang].inBagsIgnored(fmt(done))) : '', hours ? escapeHtml(T[lang].myHours(fmtHours(hours))) : ''].filter(Boolean).join(' · ')}</span>
-          <span class="grow"></span><b class="pct">${pctText(f)}</b>
-          ${remaining ? `<button class="link" type="button" data-toplan="${g.item}" data-missing="${remaining}" title="${t('toPlanTitle')}">${t('toPlan')} (${fmt(remaining)})</button>` : ''}${del}</div>
-        ${bar(f)}</summary>
-        ${rawRows.length ? componentTable(rawRows, false) : ''}
-        ${interRows.length ? `<details class="goal-inter" data-goal-inter="${escapeHtml(g.id)}"${openGoalIntermediates.has(g.id) ? ' open' : ''}>
-          <summary>${t('inter')} (${interRows.length})</summary>
-          ${componentTable(interRows, true)}
-        </details>` : ''}
+          <span class="muted">${[g.by ? escapeHtml(`${t('by')} ${g.by}`) : '', hours ? escapeHtml(t('myGather')(fmtHours(hours))) : ''].filter(Boolean).join(' · ')}</span>
+          <span class="grow"></span><span class="muted">${t('promisedPct')} <b class="pct">${pctText(v.promised)}</b> · ${t('readyPct')} <b class="pct">${pctText(v.ready)}</b></span>
+          ${product ? `<button class="link" type="button" data-toplan="${g.item}" data-missing="${g.target}" title="${t('toPlanTitle')}">${t('toPlan')} (${fmt(g.target)})</button>` : ''}
+          <button class="x" type="button" data-goaldel="${escapeHtml(g.id)}" title="${t('delGoal')}" aria-label="${t('delGoal')}" ${off}>×</button></div>
+        ${bar(v.promised, v.ready)}</summary>
+        <div class="twc-views">${views.map(([id, label, n]) => `<button type="button" data-g="${escapeHtml(g.id)}" data-gview="${id}" aria-pressed="${id === current}">${label} (${n})</button>`).join('')}</div>
+        ${current === 'list' ? listTable(g, v.list) : itemTable(g, current === 'inter' ? v.inters : v.raws, v.list, current === 'inter')}
       </details>` };
     }).sort((a, b) => Number(a.progress >= 1) - Number(b.progress >= 1))
       .map(card => card.html).join('');
-    const goalTable = goals.length
-      ? goalCards + (claims === null && data?.ts ? `<div class="muted">${t('claimsUpdate')}</div>` : '')
-      : `<div class="muted">${t('noGoals')}</div>`;
 
-    const shared = ch ? GM_getValue(sharedKey(ch), null) : null;
-    const shareOn = ch ? sharing(ch) : false;
     box.innerHTML = `<div class="twc-team-top">
-      <label class="row share"><input type="checkbox" data-share ${shareOn ? 'checked' : ''} ${teamBusy ? 'disabled' : ''}>
-        <b>${t('share')}</b> <span class="muted">(${t('shareHint')})</span></label>
       <div class="row">
-        <button class="btn" type="button" data-team="sync" ${teamBusy ? 'disabled' : ''}>${t('sync')}</button>
-        <span class="muted grow">${[
-          shareOn && shared ? `${t('sharedAt')}: ${escapeHtml(shortDate(shared.ts))}` : (shareOn ? '' : t('notShared')),
-          data?.ts ? `${t('loaded')}: ${escapeHtml(shortDate(data.ts))}` : ''
-        ].filter(Boolean).join(' · ')}</span>
+        <button class="btn" type="button" data-team="sync" ${off}>${t('sync')}</button>
+        <span class="muted grow">${data?.ts ? `${t('loaded')}: ${escapeHtml(shortDate(data.ts))}` : ''}</span>
         <button class="link" type="button" data-team="connect">${t('changeCode')}</button>
       </div>
-      ${msg}
-      <h4>${t('players')}</h4>${players}</div>
+      ${data?.pledges === null ? `<div class="twc-warn">${t('pledgeUpdate')}</div>` : ''}
+      ${msg}</div>
       <div class="twc-team-goals"><h4>${t('goals')}</h4>
       <div class="muted">${t('goalsNote')}</div>
-      ${goalTable}</div>
+      ${goalCards || `<div class="muted">${t('noGoals')}</div>`}</div>
       <div class="row goaladd">
         ${goalPicker()}
         <input id="twc-goaltarget" type="number" min="1" step="1" value="100" aria-label="${t('goalTarget')}">
-        <button class="btn" type="button" data-team="goal" ${teamBusy ? 'disabled' : ''}>${t('addGoal')}</button>
+        <button class="btn" type="button" data-team="goal" ${off}>${t('addGoal')}</button>
       </div>`;
     const goalList = $('goal-list');
     // Koliesko myši roluje zoznam; herné okno ho nesmie zachytiť.
@@ -1758,6 +2014,7 @@
       goalList?.addEventListener(type, event => event.stopPropagation(), { passive: true });
     }
     goalFace();
+    if (focused) [...box.querySelectorAll('input[data-pledge]')].find(x => x.dataset.pledge === focused)?.focus({ preventScroll: true });
   }
 
   let tab = GM_getValue('tab', 'plan');
@@ -2033,10 +2290,32 @@
       const target_ = Math.floor(Number($('goaltarget').value));
       if (item && target_ >= 1) teamCall({ action: 'goal-add', goal: { item, target: target_, by: ch.name } }, t('goalAdded'));
     } else if (target.dataset.goaldel) {
-      teamCall({ action: 'goal-del', id: target.dataset.goaldel }, t('goalDeleted'));
-    } else if (target.dataset.claim && ch) {
-      teamCall({ action: target.dataset.on === '1' ? 'claim' : 'unclaim', goal: target.dataset.claim,
-        item: Number(target.dataset.item), player: { id: ch.id, name: ch.name, level: ch.level } }, t('claimSaved'));
+      const id = target.dataset.goaldel;
+      const goal = loadTeam()?.goals.find(g => g.id === id);
+      const count = cachedPledges().filter(p => p.goal === id).length;
+      if (count && goal && !window.confirm(t('delGoalAsk')(nameOf(goal.item), count))) return;
+      teamCall({ action: 'goal-del', id }, t('goalDeleted'));
+    } else if (target.dataset.gview) {
+      goalView.set(target.dataset.g, target.dataset.gview);
+      renderTeam();
+    } else if (target.dataset.give && ch) {
+      submitPledge(target.dataset.give);
+    } else if (target.dataset.next) {
+      const next = ordersOf(target.dataset.next, ch).find(p => Pledge.ready(p) >= p.qty);
+      if (next) placeOrder(next);
+    } else if (action === 'market-check') {
+      checkMarket();
+    } else if (target.dataset.pact && ch) {
+      const p = cachedPledges().find(x => x.id === target.dataset.p);
+      if (!p || ordering) return;
+      const act = target.dataset.pact;
+      if (act === 'order') placeOrder(p);
+      else if (act === 'done') setPledgeState(ch, p, 'done');
+      else if (act === 'back') setPledgeState(ch, p, 'open');
+      else if (act === 'del' && (p.player === ch.id || window.confirm(t('releaseAsk')(p.name, pledgeText(p))))) {
+        pledgeDraft.delete(`${p.goal}|${p.item}`);
+        teamCall({ action: 'pledge-del', id: p.id }, outcomeText(t('pledgeGone')));
+      }
     } else if (target.dataset.toplan && ch) {
       const id = Number(target.dataset.toplan);
       const qty = Number(target.dataset.missing);
@@ -2056,27 +2335,23 @@
     if (goalId !== undefined) {
       if (event.target.open) closedGoals.delete(goalId);
       else closedGoals.add(goalId);
-    } else if (event.target.dataset?.goalInter === undefined) return;
-    skin();
-  }, true);
-  $('team').addEventListener('change', event => {
-    if (event.target.dataset?.share !== undefined) {
-      const ch = character();
-      if (!ch) return;
-      GM_setValue(shareKey(ch), event.target.checked);
-      if (!event.target.checked) setTeamMessage(t('unshared'));
-      syncTeam();
-      return;
+      skin();
     }
-    const id = event.target.dataset?.player;
-    const ch = character();
-    if (id === undefined || !ch) return;
-    const selected = new Set(loadSel(ch));
-    if (event.target.checked) selected.add(id);
-    else selected.delete(id);
-    GM_setValue(selKey(ch), [...selected]);
-    renderTeam();
-    renderResults();
+  }, true);
+  $('team').addEventListener('input', event => {
+    const key = event.target.dataset?.pledge;
+    if (key !== undefined) pledgeDraft.set(key, event.target.value);
+  });
+  $('team').addEventListener('keydown', event => {
+    const key = event.target.dataset?.pledge;
+    if (key === undefined || event.key !== 'Enter') return;
+    event.preventDefault();
+    submitPledge(key);
+  });
+  $('team').addEventListener('change', event => {
+    const key = event.target.dataset?.mset;
+    if (!key) return;
+    GM_setValue('market', { ...marketSet(), [key]: event.target.value });
   });
   for (const b of panelSel('[data-tab]')) {
     b.addEventListener('click', () => {

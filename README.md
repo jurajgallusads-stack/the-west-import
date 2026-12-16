@@ -1,6 +1,6 @@
 # The West – remeselná kalkulačka v hre
 
-Používateľský skript pre Tampermonkey na českých a slovenských svetoch The West. Ikona kalkulačky v rade posilňovačov (vedľa ikony triedy a prémia) otvorí remeselnú kalkulačku priamo v hre. Kalkulačka beží lokálne v prehliadači. Google tabuľku potrebuje iba voliteľná časť **Tím** (spoločné batohy a ciele), a to len po kliknutí na jej tlačidlá.
+Používateľský skript pre Tampermonkey na českých a slovenských svetoch The West. Ikona kalkulačky v rade posilňovačov (vedľa ikony triedy a prémia) otvorí remeselnú kalkulačku priamo v hre. Kalkulačka beží lokálne v prehliadači. Google tabuľku potrebuje iba voliteľná časť **Tím** (spoločné ciele a príspevky).
 
 ## Čo kalkulačka vie
 
@@ -13,42 +13,48 @@ Používateľský skript pre Tampermonkey na českých a slovenských svetoch Th
 - Počíta rovnako ako tabuľka: iba obyčajné 1-hodinové práce, iba isté kusy (pri šanci aspoň 100 %), pod 100 % priemer. Mapa sa neprehľadáva.
 - **Dnešné strieborné práce:** kalkulačka si ich prečíta z mapy, ktorú hra už načítala, a ukáže ich pri surovinách. Pozri časť [Strieborné práce](#strieborné-práce-dňa).
 - Prepínanie SK / CZ.
-- **Tím:** kto chce, zdieľa svoj batoh s tímom. Každý si zo zoznamu vyberie, s kým chce batohy sčítať, a tím môže mať spoločné ciele (napríklad 100 tinktúr) s prehľadom, koľko kto má, koľko spolu a koľko chýba.
+- **Tím:** spoločné ciele (napríklad 100 tinktúr), do ktorých každý napíše, koľko čoho dá. Z toho vznikne zoznam a podľa neho poptávky na trh, pre každého hráča zvlášť.
 
 ## Inštalácia
 
-1. S nainštalovaným Tampermonkey otvor [inštalačný súbor](https://raw.githubusercontent.com/jurajgallusads-stack/the-west-import/main/the-west-import.user.js) a potvrď inštaláciu (alebo aktualizáciu na verziu 3.8.2). Pri aktualizácii môže Tampermonkey požiadať o povolenie pripojenia na script.google.com, to je pre časť Tím.
+1. S nainštalovaným Tampermonkey otvor [inštalačný súbor](https://raw.githubusercontent.com/jurajgallusads-stack/the-west-import/main/the-west-import.user.js) a potvrď inštaláciu (alebo aktualizáciu na verziu 4.0.0). Pri aktualizácii môže Tampermonkey požiadať o povolenie pripojenia na script.google.com, to je pre časť Tím.
 2. Obnov stránku herného sveta. Ak sa ikona neobjaví, skontroluj [povolenie používateľských skriptov v Tampermonkey](https://www.tampermonkey.net/faq.php?locale=en&q=Q209).
 
 ## Používanie
 
-1. Klikni na ikonu kalkulačky v rade posilňovačov. Má rovnaký rám a rozostupy ako ikona triedy a prémia. Kalkulačka sa otvorí ako **bežné okno hry**: s rovnakým rámom, titulkom, záložkami **Môj plán** a **Tím**, tlačidlami na zbalenie a zatvorenie, posúvaním a posuvníkom ako ostatné okná The West. Tlačidlá, rozbaľovacie zoznamy, polia, zaškrtávacie políčka a tabuľky majú vzhľad hry. Hore stojí postava s nálezkou a výber výrobku (v záložke Tím zdieľanie a zoznam hráčov). Dlhé rozbaľovacie zoznamy majú vlastný posuvník a nevyjdú mimo herné okno. Tabuľky majú pevnú hlavičku a rolujú sa vo vlastnom posuvníku. Suroviny a medziprodukty majú ikonu v kruhu ako práce na mape. Ďalší klik na ikonu okno zatvorí.
+1. Klikni na ikonu kalkulačky v rade posilňovačov. Má rovnaký rám a rozostupy ako ikona triedy a prémia. Kalkulačka sa otvorí ako **bežné okno hry**: s rovnakým rámom, titulkom, záložkami **Môj plán** a **Tím**, tlačidlami na zbalenie a zatvorenie, posúvaním a posuvníkom ako ostatné okná The West. Tlačidlá, rozbaľovacie zoznamy, polia, zaškrtávacie políčka a tabuľky majú vzhľad hry. Hore stojí postava s nálezkou a výber výrobku (v záložke Tím stav spojenia). Dlhé rozbaľovacie zoznamy majú vlastný posuvník a nevyjdú mimo herné okno. Tabuľky majú pevnú hlavičku a rolujú sa vo vlastnom posuvníku. Suroviny a medziprodukty majú ikonu v kruhu ako práce na mape. Ďalší klik na ikonu okno zatvorí.
 2. Pri prvom použití
 3. Vyber remeslo, kategóriu a výrobok (zoradené podľa hodín na 1 kus), zadaj počet a klikni **Pridať**. Takto pridáš aj ďalšie výrobky. Počty v pláne môžeš meniť priamo v tabuľke.
 4. Ak kalkulačka hlási nenačítaný batoh, otvor v hre batoh (inventár). Kalkulačka ho potom prečíta sama.
 
-## Tím: zdieľané batohy a spoločné ciele
+## Tím: spoločné ciele, príspevky a poptávky
 
-Tím má v kalkulačke vlastnú kartu **Tím**, oddelenú od karty **Môj plán**. Môj plán ráta iba tvoj batoh.
+Do cieľa sa ráta **iba to, čo niekto výslovne prisľúbi**, nie obsah batohov. Vyžaduje tímový skript verzie 6.
 
-1. Jeden hráč (správca tímu) raz nastaví tímový skript v Google Apps Script a dostane **tímový kód** (začína `TWTIM:`). Ten pošle hráčom z tímu, napríklad v hernej správe. Kód nezverejňuj: kto ho má, vidí zdieľané batohy tímu a môže meniť ciele.
-2. V kalkulačke otvor časť **Tím**, klikni **Pripojiť tím** a vlož tímový kód (iba raz).
-3. Zdieľanie je dobrovoľné. Kto zaškrtne **Zdieľať môj batoh s tímom**, toho batoh sa pošle tímu. Potom sa posiela sám pri otvorení kalkulačky, keď sa zmenil, inak najviac raz za 10 minút. Po odškrtnutí sa batoh z tímu odstráni.
-4. V zozname hráčov, ktorí zdieľajú batoh, zaškrtni tých, ktorých chceš rátať do spoločných cieľov.
-5. **Spoločné ciele:** vyber výrobok (zoznam ukáže naraz 10 výrobkov, ďalšie dorolúješ) a počet a klikni **Pridať cieľ**.
-   - Pri výrobku (napríklad Zázračná tinktúra – 100 ks) je hore hlavný cieľ s celkovým percentom. Hotové kusy výrobku, ktoré už máte v batohoch, sa nerátajú (pri nich je len poznámka, koľko ich je), cieľ sa vyrába celý. Pod ním sú medziprodukty a suroviny potrebné na všetky kusy cieľa: potrebné, máme, chýba a progres v percentách. Hotové medziprodukty celého tímu sa použijú prednostne (napríklad 101 ornamentov pri 50 lucernách), suroviny sa rátajú iba na tie, ktoré treba ešte vyrobiť.
-   - Kto koľko prispel, je malým sivým písmom pod číslom. Mená hráčov sú skrátené: dlhšie meno na prvé slovo, najviac 5 znakov (celé meno je v bublinke pri myši).
-   - **Kto hľadá:** pri surovine v cieli klikni **beriem** a ostatní uvidia tvoje meno, aby ju nehľadali dvaja. Opätovným kliknutím (**nechám**) ju uvoľníš. Vyžaduje tímový skript verzie 3.
-   - Pri cieli je aj odhad hodín pre teba a pri výrobku tlačidlo **do plánu**, ktoré pridá chýbajúce kusy do tvojho plánu. Cieľ sa dá zbaliť kliknutím na jeho názov.
+1. Správca tímu raz nastaví tímový skript v Google Apps Script a dostane **tímový kód** (začína `TWTIM:`). Pošle ho hráčom z tímu. Kód nezverejňuj: kto ho má, môže meniť ciele a príspevky.
+2. V kalkulačke otvor **Tím**, klikni **Pripojiť tím** a vlož kód (iba raz).
+3. **Cieľ:** vyber výrobok a počet a klikni **Pridať cieľ**. Rozpíše sa na suroviny a medziprodukty.
+4. **Príspevok:** v záložke **Suroviny** alebo **Medziprodukty** zadaj pri položke počet a klikni **Dám**. Pole je predvyplnené tým, čo máš voľné v batohu. Prisľúbiť sa dá aj to, čo ešte len nazbieraš.
+   - Viac, než ostáva, sa prisľúbiť nedá, takže to isté nehľadajú dvaja. Svoj počet môžeš zmeniť alebo zrušiť.
+   - Prisľúbené medziprodukty znížia potrebné suroviny.
+   - Pri mene je ✓, keď hráč už všetko má, inak v zátvorke, koľko z toho má. Tímu sa posiela iba tento počet, nie batoh.
+   - Položky, ktoré hra na trhu nepovolí (napríklad roztavené železo), môže dať iba hráč s remeslom daného výrobku.
+5. **Kto čo dá a poptávky:** celý zoznam so stavom. Ktokoľvek okrem hráča, ktorý vec dáva, môže zadať poptávku „Chci koupit“: jeden riadok = jedna poptávka, jedno kliknutie = jedna poptávka.
+   - Cena je najnižšia, akú hra dovolí: predajná cena × počet kusov (obilie $1, teda 100 ks za $100).
+   - Predvolene ju môže splniť iba člen mesta. Konkrétnemu hráčovi sa poptávka určiť nedá, jeho meno je v poznámke.
+   - Poptávky sa dajú zadať iba vo vlastnom meste (inde hra pýta nuggety). Suma sa zablokuje a poplatok sa nevracia.
+   - **Zadať ďalšiu poptávku** berie iba pripravené príspevky. Pri nepripravenom sa kalkulačka najprv opýta.
+   - Tú istú poptávku nezadajú dvaja. Po doručení klikni **Prevzaté**. **Skontrolovať trh** ukáže, ktoré z tvojich poptávok na trhu už nie sú.
+6. **Môj plán** nepočíta veci v batohu, ktoré patria tímu: čo si prisľúbil a čo si pre tím prevzal. Uvoľnia sa po odovzdaní, zrušení príspevku alebo zmazaní cieľa.
 
-Tímové údaje idú iba do Google tabuľky (hárky „Tím – batohy“, „Tím – ciele“ a „Tím – strieborné“): pri otvorení kalkulačky najviac jedna požiadavka a ďalšie len po kliknutí. Na herný server tím neposiela nič.
+Tímové údaje idú do Google tabuľky (hárky „Tím – ciele“, „Tím – príspevky“ a „Tím – strieborné“): pri otvorení kalkulačky, po kliknutí a najviac raz za 10 minút, keď pribudlo niečo z prisľúbeného. Na herný server ide iba poptávka (1 požiadavka na kliknutie) a Skontrolovať trh (1 požiadavka). Zdieľanie celého batoha z verzií do 3.8 je zrušené a starý zdieľaný batoh sa z tabuľky pri prvom spojení zmaže.
 
 ## Strieborné práce dňa
 
 Kalkulačka **neprehľadáva mapu a na herný server kvôli tomu neposiela žiadnu požiadavku**.
 
 - **Odkiaľ ich pozná:** keď si v hre prezeráš mapu, hra sama načíta strieborné a zlaté pracoviská v okolí. Kalkulačka si ich každých 30 sekúnd prečíta z pamäte hry a uloží na dnešný deň pre daný svet. Hra strieborné práce mení každý deň medzi 3:00 a 4:00 (čas Praha). Medzi 3:00 a 4:10 kalkulačka nezbiera a o 4:10 začne nový zoznam; čo hra mala v pamäti ešte spred resetu, sa ignoruje, kým ju hra nenačíta nanovo.
-- **Tím (tímový skript verzie 5):** čo kto videl na mape, pošle sa tímu v tej istej požiadavke do Google, ktorú kalkulačka posiela aj tak (pri otvorení kalkulačky, alebo nové miesta najviac raz za 10 minút). Každý tak vidí strieborné práce, ktoré našiel ktokoľvek z tímu. Staršie dni sa z hárku „Tím – strieborné“ mažú samy. So starším tímovým skriptom kalkulačka ukáže iba vlastné miesta a upozornenie na aktualizáciu (verzia 4 rátala deň od polnoci a vracala aj včerajšie práce).
+- **Tím (tímový skript od verzie 5):** čo kto videl na mape, pošle sa tímu v tej istej požiadavke do Google, ktorú kalkulačka posiela aj tak (pri otvorení kalkulačky, alebo nové miesta najviac raz za 10 minút). Každý tak vidí strieborné práce, ktoré našiel ktokoľvek z tímu. Staršie dni sa z hárku „Tím – strieborné“ mažú samy. So starším tímovým skriptom kalkulačka ukáže iba vlastné miesta a upozornenie na aktualizáciu (verzia 4 rátala deň od polnoci a vracala aj včerajšie práce).
 - **V záložke Tím:** v spoločných cieľoch má surovina, ktorú sa dá dnes zbierať na striebornej práci, ikonu so strieborným rámom a ★ (pri zlatej práci zlatým). Pod názvom suroviny je práca a čas cesty. Klik na ikonu alebo na prácu posunie mapu na najbližšie také miesto.
 - **V pláne:** pri surovine, ktorú môžeš dnes zbierať na striebornej práci, je **★** (zlatá ★ pri zlatej práci). Klik na ňu posunie mapu na najbližšie také miesto. Bublinka ukáže prácu a čas cesty.
 - **Nálezka:** pri striebornej práci sa ráta tvoja nálezka + 50 % základnej šance práce, pri zlatej + 100 %, takže hodiny a energia vychádzajú nižšie. Zoradenie výrobkov podľa hodín s tým tiež ráta.
@@ -101,7 +107,7 @@ Samostatný skript: [the-west-trh-oplati.user.js](https://raw.githubusercontent.
 
 Výsledky sú rovnaké ako v hárku Kalkulačka pre tých istých 23 výrobkov, nálezku a inventár, kým v batohu nie sú hotové medziprodukty. Navyše kalkulačka v hre vie spoločný plán viacerých výrobkov s jedným odpočtom batohu a odpočíta aj hotové medziprodukty, čo tabuľka nerobí.
 
-Starší import do Google tabuľky (záložka z bunky A14 v hárku Import z hry) ostáva v tabuľke, tento skript ho už nepoužíva. Časť Tím zapisuje do vlastných hárkov „Tím – batohy“ a „Tím – ciele“.
+Starší import do Google tabuľky (záložka z bunky A14 v hárku Import z hry) ostáva v tabuľke, tento skript ho už nepoužíva. Časť Tím zapisuje do vlastných hárkov, ktorých názov začína „Tím –“.
 
 ## Kde kúpiť do zbierky (samostatný skript)
 
