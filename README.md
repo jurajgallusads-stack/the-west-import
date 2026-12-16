@@ -17,7 +17,7 @@ Používateľský skript pre Tampermonkey na českých a slovenských svetoch Th
 
 ## Inštalácia
 
-1. S nainštalovaným Tampermonkey otvor [inštalačný súbor](https://raw.githubusercontent.com/jurajgallusads-stack/the-west-import/main/the-west-import.user.js) a potvrď inštaláciu (alebo aktualizáciu na verziu 4.0.0). Pri aktualizácii môže Tampermonkey požiadať o povolenie pripojenia na script.google.com, to je pre časť Tím.
+1. S nainštalovaným Tampermonkey otvor [inštalačný súbor](https://raw.githubusercontent.com/jurajgallusads-stack/the-west-import/main/the-west-import.user.js) a potvrď inštaláciu (alebo aktualizáciu na verziu 4.1.0). Pri aktualizácii môže Tampermonkey požiadať o povolenie pripojenia na script.google.com, to je pre časť Tím.
 2. Obnov stránku herného sveta. Ak sa ikona neobjaví, skontroluj [povolenie používateľských skriptov v Tampermonkey](https://www.tampermonkey.net/faq.php?locale=en&q=Q209).
 
 ## Používanie
@@ -34,10 +34,13 @@ Do cieľa sa ráta **iba to, čo niekto výslovne prisľúbi**, nie obsah batoho
 1. Správca tímu raz nastaví tímový skript v Google Apps Script a dostane **tímový kód** (začína `TWTIM:`). Pošle ho hráčom z tímu. Kód nezverejňuj: kto ho má, môže meniť ciele a príspevky.
 2. V kalkulačke otvor **Tím**, klikni **Pripojiť tím** a vlož kód (iba raz).
 3. **Cieľ:** vyber výrobok a počet a klikni **Pridať cieľ**. Rozpíše sa na suroviny a medziprodukty.
-4. **Príspevok:** v záložke **Suroviny** alebo **Medziprodukty** zadaj pri položke počet a klikni **Dám**. Pole je predvyplnené tým, čo máš voľné v batohu. Prisľúbiť sa dá aj to, čo ešte len nazbieraš.
+4. **Stavenisko:** cieľ vyzerá ako stavenisko jarmoku. Na policiach sú suroviny alebo medziprodukty (prepneš ich nad policami), pri každej koľko kusov ostáva a koľko percent je prisľúbených. Horný ukazovateľ je nazbierané, dolný prisľúbené. Na policiach je 20 miest, ďalšie položky sú pod šípkou.
+   - **Zbieram:** klikni na položku a potom na **Zbieram**. Tvoje meno sa ukáže na položke, v jej okienku aj v zozname, takže ju nehľadá niekto ďalší. Počet netreba zadávať. Odhlásiš sa cez **Už nezbieram**.
+   - **Dám:** v tom istom okienku zadaj počet a klikni **Dám**. Pole je predvyplnené tým, čo máš voľné v batohu. Prisľúbiť sa dá aj to, čo ešte len nazbieraš.
+   - ★ = položka sa dá dnes zbierať na striebornej alebo zlatej práci (klik ukáže miesto na mape). Kompas pri položke otvorí herné hľadanie práce na minimape.
    - Viac, než ostáva, sa prisľúbiť nedá, takže to isté nehľadajú dvaja. Svoj počet môžeš zmeniť alebo zrušiť.
    - Prisľúbené medziprodukty znížia potrebné suroviny.
-   - Pri mene je ✓, keď hráč už všetko má, inak v zátvorke, koľko z toho má. Tímu sa posiela iba tento počet, nie batoh.
+   - V okienku aj v zozname vidno, či hráč už všetko má, alebo koľko z toho nazbieral. Tímu sa posiela iba tento počet, nie batoh.
    - Položky, ktoré hra na trhu nepovolí (napríklad roztavené železo), môže dať iba hráč s remeslom daného výrobku.
 5. **Kto čo dá a poptávky:** celý zoznam so stavom. Ktokoľvek okrem hráča, ktorý vec dáva, môže zadať poptávku „Chci koupit“: jeden riadok = jedna poptávka, jedno kliknutie = jedna poptávka.
    - Cena je najnižšia, akú hra dovolí: predajná cena × počet kusov (obilie $1, teda 100 ks za $100).
@@ -55,7 +58,7 @@ Kalkulačka **neprehľadáva mapu a na herný server kvôli tomu neposiela žiad
 
 - **Odkiaľ ich pozná:** keď si v hre prezeráš mapu, hra sama načíta strieborné a zlaté pracoviská v okolí. Kalkulačka si ich každých 30 sekúnd prečíta z pamäte hry a uloží na dnešný deň pre daný svet. Hra strieborné práce mení každý deň medzi 3:00 a 4:00 (čas Praha). Medzi 3:00 a 4:10 kalkulačka nezbiera a o 4:10 začne nový zoznam; čo hra mala v pamäti ešte spred resetu, sa ignoruje, kým ju hra nenačíta nanovo.
 - **Tím (tímový skript od verzie 5):** čo kto videl na mape, pošle sa tímu v tej istej požiadavke do Google, ktorú kalkulačka posiela aj tak (pri otvorení kalkulačky, alebo nové miesta najviac raz za 10 minút). Každý tak vidí strieborné práce, ktoré našiel ktokoľvek z tímu. Staršie dni sa z hárku „Tím – strieborné“ mažú samy. So starším tímovým skriptom kalkulačka ukáže iba vlastné miesta a upozornenie na aktualizáciu (verzia 4 rátala deň od polnoci a vracala aj včerajšie práce).
-- **V záložke Tím:** v spoločných cieľoch má surovina, ktorú sa dá dnes zbierať na striebornej práci, ikonu so strieborným rámom a ★ (pri zlatej práci zlatým). Pod názvom suroviny je práca a čas cesty. Klik na ikonu alebo na prácu posunie mapu na najbližšie také miesto.
+- **V záložke Tím:** surovina, ktorú sa dá dnes zbierať na striebornej práci, má na polici ★ (pri zlatej práci zlatú). Klik na ňu posunie mapu na najbližšie také miesto, prácu a čas cesty ukáže bublinka aj okienko suroviny.
 - **V pláne:** pri surovine, ktorú môžeš dnes zbierať na striebornej práci, je **★** (zlatá ★ pri zlatej práci). Klik na ňu posunie mapu na najbližšie také miesto. Bublinka ukáže prácu a čas cesty.
 - **Nálezka:** pri striebornej práci sa ráta tvoja nálezka + 50 % základnej šance práce, pri zlatej + 100 %, takže hodiny a energia vychádzajú nižšie. Zoradenie výrobkov podľa hodín s tým tiež ráta.
 - **Zoznam Dnešné strieborné práce** (pod tabuľkami, dá sa zbaliť): práca, druh, ktoré suroviny z plánu dáva, čas cesty z tvojej polohy a odkazy **mapa** (posunie mapu) a **práca** (otvorí okno práce – to je jedna požiadavka, rovnaká ako klik na prácu na mape). Najprv sú práce, ktoré dávajú suroviny z plánu, potom podľa cesty. Postavu kalkulačka nikam neposiela, prácu zadávaš ty.
