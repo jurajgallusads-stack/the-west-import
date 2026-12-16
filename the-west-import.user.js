@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         The West – remeselná kalkulačka
 // @namespace    https://github.com/jurajgallusads-stack/the-west-import
-// @version      4.3.0
+// @version      4.3.1
 // @description  Remeselná kalkulačka priamo v hre: suroviny, batoh, vhodné práce, hodiny a energia. Dnešné strieborné práce z mapy s navigáciou. Tím: spoločné ciele, kto koľko dá, a poptávky na trh podľa zoznamu.
 // @match        https://*.the-west.cz/game.php*
 // @match        https://*.the-west.sk/game.php*
@@ -227,7 +227,21 @@
       return found;
     }
 
-    return { ready, view, allocate, reserved, price, matchOffers };
+    // Kto dáva cieľ dokopy: hráči, ktorí v ňom už zadali poptávku. Map(ID hráča → meno).
+    function collectors(pledges, goal) {
+      return new Map(pledges.filter(p => p.goal === goal && p.state !== 'open' && p.byId).map(p => [p.byId, p.by]));
+    }
+
+    // Na čo môžem zadať poptávku: iba príspevky ostatných. Vlastné veci nikdy, a ak cieľ dáva dokopy niekto iný,
+    // ani jeho veci – tie už má u seba.
+    function orderable(pledges, goal, me) {
+      const others = collectors(pledges, goal);
+      const iCollect = others.has(me.id);
+      return pledges.filter(p => p.goal === goal && p.state === 'open' && p.player !== me.id && p.name !== me.name &&
+        (iCollect || !others.has(p.player)));
+    }
+
+    return { ready, view, allocate, reserved, price, matchOffers, collectors, orderable };
   })();
 
   // ---------- Všetky recepty z hry (z už načítaných údajov klienta, žiadna požiadavka) ----------
@@ -342,6 +356,8 @@
       tileTitle: (name, pledged, need, left) => `${name}: prisľúbené ${pledged} z ${need}, ostáva ${left}`, gathering: names => `Zbiera: ${names}`, gives: names => `Dá: ${names}`, nobodyGathers: 'Zatiaľ ju nikto nezbiera.',
       giveHead: 'Prispieť do cieľa', giveAsk: 'Koľko kusov dáš?', giveLeft: (left, need) => `ostáva ${left} z ${need} ks`, giveDone: 'všetko je prisľúbené', freeBag: n => (n === null ? 'Batoh nie je načítaný.' : `Voľné v tvojom batohu: ${n} ks.`),
       isInter: 'medziprodukt', interHint: 'Hotové medziprodukty znížia potrebné suroviny. Čo nikto nedá, vyrobí sa zo surovín na policiach.', extraTip: n => `navyše ${n}`, giveExtra: n => `všetko je prisľúbené, ${n} ks navyše`,
+      hOthers: 'Od ostatných hráčov – poptávky na trh', hMine: 'Moje príspevky', mineNote: 'Na tvoje vlastné veci sa ti poptávka nezadáva.', othersEmpty: 'Od ostatných hráčov zatiaľ nič.', atMine: 'máš u seba',
+      collects: 'má u seba, zadáva poptávky', collectorAsk: names => `Poptávky pre tento cieľ už zadáva ${names}. Chceš ich zadávať aj ty?`,
       give: 'Dám', change: 'zmeniť', gatherOn: 'Zbieram', gatherAlso: 'Zbieram tiež', gatherOff: 'Už nezbieram', closeBtn: 'Zavrieť', gatherSaved: what => `Prihlásené: zbieraš ${what}.`, gatherGone: what => `Odhlásené: ${what} už nezbieraš.`,
       mineNow: n => `Ty si prisľúbil ${n} ks`, cancelShort: 'zrušiť', bestJob: (job, h) => `Vhodná práca: ${job}${h ? `, na zvyšok ≈ ${h} h` : ''}`, gatherRow: 'zbiera, počet ešte nezadal',
       goalsNote: 'Klikni na položku: prihlás sa, že ju zbieraš, alebo zapíš, koľko jej dáš. Batohy sa nerátajú.', by: 'zadal',
@@ -353,7 +369,7 @@
       whyFull: 'Túto položku medzitým celú prisľúbil niekto iný.', whyGoal: 'Tento cieľ už neexistuje.', whyGone: 'Tento príspevok už neexistuje.', whyQty: 'Hráč medzitým zmenil počet. Pozri nový zoznam.',
       whyState: by => (by ? `Poptávku už zadal ${by}.` : 'Stav sa medzitým zmenil. Pozri nový zoznam.'),
       pledgeUpdate: 'Na príspevky a poptávky treba aktualizovať tímový skript na verziu 6.',
-      player: 'Hráč', pItem: 'Položka', pPrice: 'Cena', pState: 'Stav', emptyList: 'Zatiaľ nikto nič neprisľúbil.', yours: 'tvoje',
+      player: 'Hráč', pItem: 'Položka', pPrice: 'Cena', pState: 'Stav', emptyList: 'Zatiaľ nikto nič neprisľúbil.',
       order: 'Poptávka', orderTitle: 'Zadať na trh poptávku na tento počet za najnižšiu povolenú cenu', orderNext: n => `Zadať ďalšiu poptávku (pripravené ${n})`, orderNone: 'Nič na zadanie',
       orderEarly: (name, a, b) => `${name} má zatiaľ ${a} z ${b} ks. Zadať poptávku na ${b} ks aj tak?`, orderOk: (what, price, fee) => `Poptávka je na trhu: ${what} za $${price} (poplatok $${fee}).`,
       orderFail: msg => `Hra poptávku neprijala: ${msg}`, orderUnknown: 'Hra neodpovedala. Pozri v hre Trh → Chci koupit, či tam poptávka je. Ak nie je, klikni na „vrátiť“.', orderStuck: 'Hra poptávku neprijala a stav sa nepodarilo vrátiť. Klikni pri nej na „vrátiť“.',
@@ -404,6 +420,8 @@
       tileTitle: (name, pledged, need, left) => `${name}: slíbeno ${pledged} z ${need}, zbývá ${left}`, gathering: names => `Sbírá: ${names}`, gives: names => `Dá: ${names}`, nobodyGathers: 'Zatím ji nikdo nesbírá.',
       giveHead: 'Přispět do cíle', giveAsk: 'Kolik kusů dáš?', giveLeft: (left, need) => `zbývá ${left} z ${need} ks`, giveDone: 'všechno je slíbené', freeBag: n => (n === null ? 'Batoh není načtený.' : `Volné ve tvém batohu: ${n} ks.`),
       isInter: 'meziprodukt', interHint: 'Hotové meziprodukty sníží potřebné suroviny. Co nikdo nedá, vyrobí se ze surovin na policích.', extraTip: n => `navíc ${n}`, giveExtra: n => `všechno je slíbené, ${n} ks navíc`,
+      hOthers: 'Od ostatních hráčů – poptávky na trh', hMine: 'Moje příspěvky', mineNote: 'Na tvoje vlastní věci se ti poptávka nezadává.', othersEmpty: 'Od ostatních hráčů zatím nic.', atMine: 'máš u sebe',
+      collects: 'má u sebe, zadává poptávky', collectorAsk: names => `Poptávky pro tento cíl už zadává ${names}. Chceš je zadávat i ty?`,
       give: 'Dám', change: 'změnit', gatherOn: 'Sbírám', gatherAlso: 'Sbírám taky', gatherOff: 'Už nesbírám', closeBtn: 'Zavřít', gatherSaved: what => `Přihlášeno: sbíráš ${what}.`, gatherGone: what => `Odhlášeno: ${what} už nesbíráš.`,
       mineNow: n => `Ty jsi slíbil ${n} ks`, cancelShort: 'zrušit', bestJob: (job, h) => `Vhodná práce: ${job}${h ? `, na zbytek ≈ ${h} h` : ''}`, gatherRow: 'sbírá, počet ještě nezadal',
       goalsNote: 'Klikni na položku: přihlas se, že ji sbíráš, nebo zapiš, kolik jí dáš. Batohy se nepočítají.', by: 'zadal',
@@ -415,7 +433,7 @@
       whyFull: 'Tuto položku mezitím celou slíbil někdo jiný.', whyGoal: 'Tento cíl už neexistuje.', whyGone: 'Tento příspěvek už neexistuje.', whyQty: 'Hráč mezitím změnil počet. Podívej se na nový seznam.',
       whyState: by => (by ? `Poptávku už zadal ${by}.` : 'Stav se mezitím změnil. Podívej se na nový seznam.'),
       pledgeUpdate: 'Pro příspěvky a poptávky je třeba aktualizovat týmový skript na verzi 6.',
-      player: 'Hráč', pItem: 'Položka', pPrice: 'Cena', pState: 'Stav', emptyList: 'Zatím nikdo nic neslíbil.', yours: 'tvoje',
+      player: 'Hráč', pItem: 'Položka', pPrice: 'Cena', pState: 'Stav', emptyList: 'Zatím nikdo nic neslíbil.',
       order: 'Poptávka', orderTitle: 'Zadat na trh poptávku na tento počet za nejnižší povolenou cenu', orderNext: n => `Zadat další poptávku (připraveno ${n})`, orderNone: 'Nic k zadání',
       orderEarly: (name, a, b) => `${name} má zatím ${a} z ${b} ks. Zadat poptávku na ${b} ks i tak?`, orderOk: (what, price, fee) => `Poptávka je na trhu: ${what} za $${price} (poplatek $${fee}).`,
       orderFail: msg => `Hra poptávku nepřijala: ${msg}`, orderUnknown: 'Hra neodpověděla. Podívej se ve hře na Trh → Chci koupit, jestli tam poptávka je. Pokud ne, klikni na „vrátit“.', orderStuck: 'Hra poptávku nepřijala a stav se nepodařilo vrátit. Klikni u ní na „vrátit“.',
@@ -738,8 +756,10 @@
   // Najprv sa poptávka zapíše v tíme (aby ju nezadal aj niekto iný), potom sa zadá v hre. Ak ju hra odmietne, zápis sa vráti.
   async function placeOrder(p) {
     const ch = character();
-    if (ordering || teamBusy || !ch || p.state !== 'open' || p.player === ch.id || !tradable(p.item)) return;
+    if (ordering || teamBusy || !ch || !ordersOf(p.goal, ch).some(x => x.id === p.id)) return;
     if (!atHome()) { setTeamMessage(t('notHome'), true); renderTeam(); return; }
+    const others = Pledge.collectors(cachedPledges(), p.goal);
+    if (others.size && !others.has(ch.id) && !window.confirm(t('collectorAsk')([...others.values()].join(', ')))) return;
     const ready = Pledge.ready(p);
     if (ready < p.qty && !window.confirm(t('orderEarly')(p.name, fmt(ready), fmt(p.qty)))) return;
     ordering = true;
@@ -1926,7 +1946,7 @@
   const canCraft = goal => Number(game.Character?.professionId) === Calc.product(goal.item)?.prof;
   const canGive = (goal, item) => tradable(item) || canCraft(goal);
   // Čo sa dá v cieli zadať ako poptávka: cudzie otvorené príspevky, ktoré hra na trhu povolí.
-  const ordersOf = (goalId, ch) => cachedPledges().filter(p => p.goal === goalId && p.state === 'open' && p.player !== ch?.id && tradable(p.item));
+  const ordersOf = (goalId, ch) => (ch ? Pledge.orderable(cachedPledges(), goalId, ch).filter(p => tradable(p.item)) : []);
   const pctText = f => `${Math.floor(f * 100 + 1e-9)} %`;
   const stateText = p => (p.state === 'done' ? t('handed') : p.state === 'market' ? t('onMarket')
     : p.have >= p.qty ? t('hasAll') : t('gathers')(fmt(p.have), fmt(p.qty)));
@@ -2107,6 +2127,8 @@
       const option = (value, label, key) => `<option value="${value}" ${m[key] === value ? 'selected' : ''}>${escapeHtml(label)}</option>`;
       const select = (key, label, options) => `<label>${t(label)} <select data-mset="${key}">${options.map(([id, l]) => option(id, l, key)).join('')}</select></label>`;
       const orders = ordersOf(g.id, ch);
+      const canOrder = new Set(orders.map(p => p.id));
+      const collectors = Pledge.collectors(cachedPledges(), g.id);
       const next = orders.filter(p => Pledge.ready(p) >= p.qty);
       const home = atHome();
       const town = game.Character?.homeTown?.town_name;
@@ -2116,16 +2138,16 @@
       const link = (p, act, label, title = '') => `<button type="button" class="link" data-pact="${act}" data-p="${escapeHtml(p.id)}" title="${escapeHtml(title)}" ${off}>${escapeHtml(label)}</button>`;
       const cross = p => `<button class="x" type="button" data-pact="del" data-p="${escapeHtml(p.id)}" title="${t(p.player === ch?.id ? 'cancelMine' : 'release')}" aria-label="${t(p.player === ch?.id ? 'cancelMine' : 'release')}" ${off}>×</button>`;
       const itemCell = id => `<span class="twc-iname">${ico(id)}<span>${escapeHtml(nameOf(id))}</span></span>`;
-      const line = (who, item, cls, cells) => ({ who, item, html: `<tr class="${cls}"><td title="${escapeHtml(who)}">${escapeHtml(who)}</td><td>${itemCell(item)}</td>${cells}</tr>` });
+      const line = (own, who, item, cls, cells) => ({ own, who, item, html: `<tr class="${cls}"><td title="${escapeHtml(who)}">${escapeHtml(who)}</td><td>${itemCell(item)}</td>${cells}</tr>` });
       const rows = all.map(p => {
         const mine = p.player === ch?.id;
         const iOrdered = p.byId && p.byId === ch?.id;
         const trade = tradable(p.item);
         let state, acts = '';
         if (p.state === 'open') {
-          state = p.have >= p.qty ? `<span class="st-ok">${t('readyState')}</span>` : escapeHtml(stateText(p));
+          state = p.have >= p.qty ? `<span class="st-ok">${mine ? t('atMine') : collectors.has(p.player) ? t('collects') : t('readyState')}</span>` : escapeHtml(stateText(p));
           if (!mine && !trade) state += `<small class="who" title="${escapeHtml(t('noTradeTitle'))}">${t('noTrade')}</small>`;
-          acts = (mine ? `<small class="muted">${t('yours')}</small>` : trade && home ? button(p, 'order', t('order'), t('orderTitle')) : '') + cross(p);
+          acts = (canOrder.has(p.id) && home ? button(p, 'order', t('order'), t('orderTitle')) : '') + cross(p);
         } else if (p.state === 'market') {
           state = iOrdered && offers && !offers.has(p.id) ? `<b>${escapeHtml(t('offerGone'))}</b>` : escapeHtml(t('orderedBy')(iOrdered ? t('me') : p.by));
           if (iOrdered) acts = button(p, 'done', t('received'), t('receivedTitle')) + ' ' + link(p, 'back', t('back'), t('backTitle'));
@@ -2134,12 +2156,15 @@
           state = `✔ ${t('handed')}`;
           if (iOrdered) acts = link(p, 'back', t('back'), t('backTitle'));
         }
-        return line(p.name, p.item, `${mine ? 'mine' : ''} ${p.state === 'done' ? 'st-done' : ''}`, `<td class="n"><b>${fmt(p.qty)}</b></td>
-          <td class="n">${trade ? `$${fmt(orderPrice(p))}` : '–'}</td><td>${state}</td><td class="twc-acts">${acts}</td>`);
-      }).concat(gatherers.map(c => line(c.name, c.item, c.player === ch?.id ? 'mine' : '', `<td class="n">–</td><td class="n">–</td><td>${t('gatherRow')}</td><td class="twc-acts">${
+        return line(mine, p.name, p.item, `${mine ? 'mine' : ''} ${p.state === 'done' ? 'st-done' : ''}`, `<td class="n"><b>${fmt(p.qty)}</b></td>
+          <td class="n">${canOrder.has(p.id) || p.state === 'market' ? `$${fmt(orderPrice(p))}` : '–'}</td><td>${state}</td><td class="twc-acts">${acts}</td>`);
+      }).concat(gatherers.map(c => line(c.player === ch?.id, c.name, c.item, c.player === ch?.id ? 'mine' : '', `<td class="n">–</td><td class="n">–</td><td>${t('gatherRow')}</td><td class="twc-acts">${
         c.player === ch?.id ? `<button type="button" class="link" data-tile="${c.item}" data-g="${escapeHtml(g.id)}">${t('change')}</button>` : ''}</td>`)))
-        .sort((a, b) => a.who.localeCompare(b.who) || nameOf(a.item).localeCompare(nameOf(b.item))).map(x => x.html).join('');
-      return `<div class="twc-market">
+        .sort((a, b) => a.who.localeCompare(b.who) || nameOf(a.item).localeCompare(nameOf(b.item)));
+      const table = list => `<table class="comp"><thead><tr><th>${t('player')}</th><th>${t('pItem')}</th><th class="n">${t('pcs')}</th><th class="n">${t('pPrice')}</th><th>${t('pState')}</th><th></th></tr></thead><tbody>${list.map(x => x.html).join('')}</tbody></table>`;
+      const mineRows = rows.filter(r => r.own);
+      const otherRows = rows.filter(r => !r.own);
+      return `<h4>${t('hOthers')}</h4><div class="twc-market">
           <button class="btn" type="button" data-next="${escapeHtml(g.id)}" ${!next.length || !home || busy ? 'disabled' : ''}>${escapeHtml(next.length ? t('orderNext')(next.length) : t('orderNone'))}</button>
           ${all.some(p => p.state === 'market' && p.byId === ch?.id) ? `<button class="btn" type="button" data-team="market-check" ${off}>${t('checkMarket')}</button>` : ''}
           <span class="muted">${escapeHtml(t('sumOrders')(orders.length, fmt(orders.reduce((n, p) => n + orderPrice(p), 0))))}</span></div>
@@ -2147,7 +2172,8 @@
           ${select('bidtype', 'pay', [['0', t('cash')], ['1', t('bank')]])}
           ${select('rights', 'rights', [['0', t('rTown')], ['1', t('rAlliance')], ...(game.Game?.marketFreeTradeEnabled ? [['2', t('rAll')]] : [])])}</div>
         <div class="${home ? 'muted' : 'twc-warn'}">${escapeHtml(home ? t('atHome')(town ? ` (${town})` : '') : t('notHome'))}</div>
-        <table class="comp"><thead><tr><th>${t('player')}</th><th>${t('pItem')}</th><th class="n">${t('pcs')}</th><th class="n">${t('pPrice')}</th><th>${t('pState')}</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
+        ${otherRows.length ? table(otherRows) : `<div class="muted">${t('othersEmpty')}</div>`}
+        ${mineRows.length ? `<h4>${t('hMine')}</h4><div class="muted">${t('mineNote')}</div>${table(mineRows)}` : ''}`;
     };
 
     const cards = teamGoals().map(goal => {

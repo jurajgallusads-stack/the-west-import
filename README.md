@@ -17,7 +17,7 @@ Používateľský skript pre Tampermonkey na českých a slovenských svetoch Th
 
 ## Inštalácia
 
-1. S nainštalovaným Tampermonkey otvor [inštalačný súbor](https://raw.githubusercontent.com/jurajgallusads-stack/the-west-import/main/the-west-import.user.js) a potvrď inštaláciu (alebo aktualizáciu na verziu 4.3.0). Pri aktualizácii môže Tampermonkey požiadať o povolenie pripojenia na script.google.com, to je pre časť Tím.
+1. S nainštalovaným Tampermonkey otvor [inštalačný súbor](https://raw.githubusercontent.com/jurajgallusads-stack/the-west-import/main/the-west-import.user.js) a potvrď inštaláciu (alebo aktualizáciu na verziu 4.3.1). Pri aktualizácii môže Tampermonkey požiadať o povolenie pripojenia na script.google.com, to je pre časť Tím.
 2. Obnov stránku herného sveta. Ak sa ikona neobjaví, skontroluj [povolenie používateľských skriptov v Tampermonkey](https://www.tampermonkey.net/faq.php?locale=en&q=Q209).
 
 ## Používanie
@@ -42,7 +42,8 @@ Do cieľa sa ráta **iba to, čo niekto výslovne prisľúbi**, nie obsah batoho
    - Prisľúbené medziprodukty hneď znížia potrebné suroviny. Ak bolo surovín prisľúbených viac, než po prepočte treba, na polici je zelené číslo navyše (napríklad +12). Medziprodukty, ktoré nikto nedá, sa vyrobia zo surovín.
    - V okienku aj v zozname vidno, či hráč už všetko má, alebo koľko z toho nazbieral. Tímu sa posiela iba tento počet, nie batoh.
    - Položky, ktoré hra na trhu nepovolí (napríklad roztavené železo), môže dať iba hráč s remeslom daného výrobku.
-5. **Kto čo dá a poptávky:** celý zoznam so stavom. Ktokoľvek okrem hráča, ktorý vec dáva, môže zadať poptávku „Chci koupit“: jeden riadok = jedna poptávka, jedno kliknutie = jedna poptávka.
+5. **Kto čo dá a poptávky:** celý zoznam so stavom. Poptávky „Chci koupit“ sa zadávajú iba na príspevky ostatných hráčov: jeden riadok = jedna poptávka, jedno kliknutie = jedna poptávka. Tvoje vlastné príspevky sú v samostatnej tabuľke bez ceny a bez tlačidla.
+   - Kto v cieli zadal prvú poptávku, dáva ho dokopy. Na jeho veci už nikto iný poptávku nezadá. Ak chce poptávky zadávať aj ďalší hráč, kalkulačka sa ho najprv opýta.
    - Cena je najnižšia, akú hra dovolí: predajná cena × počet kusov (obilie $1, teda 100 ks za $100).
    - Predvolene ju môže splniť iba člen mesta. Konkrétnemu hráčovi sa poptávka určiť nedá, jeho meno je v poznámke.
    - Poptávky sa dajú zadať iba vo vlastnom meste (inde hra pýta nuggety). Suma sa zablokuje a poplatok sa nevracia.
