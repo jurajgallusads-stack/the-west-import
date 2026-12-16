@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         The West – remeselná kalkulačka
 // @namespace    https://github.com/jurajgallusads-stack/the-west-import
-// @version      4.2.0
+// @version      4.3.0
 // @description  Remeselná kalkulačka priamo v hre: suroviny, batoh, vhodné práce, hodiny a energia. Dnešné strieborné práce z mapy s navigáciou. Tím: spoločné ciele, kto koľko dá, a poptávky na trh podľa zoznamu.
 // @match        https://*.the-west.cz/game.php*
 // @match        https://*.the-west.sk/game.php*
@@ -341,10 +341,11 @@
       siteTown: 'Ukázať moje mesto na mape (poptávky sa zadávajú tam)', compass: 'Hľadať vhodnú prácu na minimape',
       tileTitle: (name, pledged, need, left) => `${name}: prisľúbené ${pledged} z ${need}, ostáva ${left}`, gathering: names => `Zbiera: ${names}`, gives: names => `Dá: ${names}`, nobodyGathers: 'Zatiaľ ju nikto nezbiera.',
       giveHead: 'Prispieť do cieľa', giveAsk: 'Koľko kusov dáš?', giveLeft: (left, need) => `ostáva ${left} z ${need} ks`, giveDone: 'všetko je prisľúbené', freeBag: n => (n === null ? 'Batoh nie je načítaný.' : `Voľné v tvojom batohu: ${n} ks.`),
+      isInter: 'medziprodukt', interHint: 'Hotové medziprodukty znížia potrebné suroviny. Čo nikto nedá, vyrobí sa zo surovín na policiach.', extraTip: n => `navyše ${n}`, giveExtra: n => `všetko je prisľúbené, ${n} ks navyše`,
       give: 'Dám', change: 'zmeniť', gatherOn: 'Zbieram', gatherAlso: 'Zbieram tiež', gatherOff: 'Už nezbieram', closeBtn: 'Zavrieť', gatherSaved: what => `Prihlásené: zbieraš ${what}.`, gatherGone: what => `Odhlásené: ${what} už nezbieraš.`,
       mineNow: n => `Ty si prisľúbil ${n} ks`, cancelShort: 'zrušiť', bestJob: (job, h) => `Vhodná práca: ${job}${h ? `, na zvyšok ≈ ${h} h` : ''}`, gatherRow: 'zbiera, počet ešte nezadal',
       goalsNote: 'Klikni na položku: prihlás sa, že ju zbieraš, alebo zapíš, koľko jej dáš. Batohy sa nerátajú.', by: 'zadal',
-      vRaw: 'Suroviny', vInter: 'Medziprodukty', vList: 'Kto čo dá a poptávky', pledged: 'Prisľúbené',
+      vRaw: 'Suroviny a medziprodukty', vList: 'Kto čo dá a poptávky', pledged: 'Prisľúbené',
       cancelMine: 'Zrušiť môj príspevok',
       hasAll: 'má všetko', gathers: (a, b) => `zbiera, má ${a} z ${b}`, onMarket: 'poptávka je na trhu', handed: 'odovzdané', readyState: '✓ pripravené',
       noTrade: 'nedá sa cez trh', noTradeTitle: 'Hra túto položku na trhu nepovolí. Môže ju dať iba ten, kto výrobok sám vyrába.',
@@ -402,10 +403,11 @@
       siteTown: 'Ukázat moje město na mapě (poptávky se zadávají tam)', compass: 'Hledat vhodnou práci na minimapě',
       tileTitle: (name, pledged, need, left) => `${name}: slíbeno ${pledged} z ${need}, zbývá ${left}`, gathering: names => `Sbírá: ${names}`, gives: names => `Dá: ${names}`, nobodyGathers: 'Zatím ji nikdo nesbírá.',
       giveHead: 'Přispět do cíle', giveAsk: 'Kolik kusů dáš?', giveLeft: (left, need) => `zbývá ${left} z ${need} ks`, giveDone: 'všechno je slíbené', freeBag: n => (n === null ? 'Batoh není načtený.' : `Volné ve tvém batohu: ${n} ks.`),
+      isInter: 'meziprodukt', interHint: 'Hotové meziprodukty sníží potřebné suroviny. Co nikdo nedá, vyrobí se ze surovin na policích.', extraTip: n => `navíc ${n}`, giveExtra: n => `všechno je slíbené, ${n} ks navíc`,
       give: 'Dám', change: 'změnit', gatherOn: 'Sbírám', gatherAlso: 'Sbírám taky', gatherOff: 'Už nesbírám', closeBtn: 'Zavřít', gatherSaved: what => `Přihlášeno: sbíráš ${what}.`, gatherGone: what => `Odhlášeno: ${what} už nesbíráš.`,
       mineNow: n => `Ty jsi slíbil ${n} ks`, cancelShort: 'zrušit', bestJob: (job, h) => `Vhodná práce: ${job}${h ? `, na zbytek ≈ ${h} h` : ''}`, gatherRow: 'sbírá, počet ještě nezadal',
       goalsNote: 'Klikni na položku: přihlas se, že ji sbíráš, nebo zapiš, kolik jí dáš. Batohy se nepočítají.', by: 'zadal',
-      vRaw: 'Suroviny', vInter: 'Meziprodukty', vList: 'Kdo co dá a poptávky', pledged: 'Slíbeno',
+      vRaw: 'Suroviny a meziprodukty', vList: 'Kdo co dá a poptávky', pledged: 'Slíbeno',
       cancelMine: 'Zrušit můj příspěvek',
       hasAll: 'má všechno', gathers: (a, b) => `sbírá, má ${a} z ${b}`, onMarket: 'poptávka je na trhu', handed: 'odevzdáno', readyState: '✓ připraveno',
       noTrade: 'nejde přes trh', noTradeTitle: 'Hra tuto položku na trhu nepovolí. Může ji dát jen ten, kdo výrobek sám vyrábí.',
@@ -1227,7 +1229,9 @@
       .twc .twc-site .build { height: 54px; background-size: 145.2% 411px; background-position: 2.65% -67px; }
       .twc .twc-site .build .tw2gui_progressbar { position: absolute; left: 14px; right: 196px; top: 17px; }
       .twc .twc-site .build .btn { position: absolute; right: 14px; top: 10px; width: 164px; }
-      .twc .twc-site .tiles { display: grid; grid-template-columns: repeat(auto-fill, 69px); background: #5b3d20; }
+      .twc .twc-site .tiles { display: flex; flex-wrap: wrap; background: #5b3d20; }
+      .twc .twc-site .line { display: flex; width: 100%; }
+      .twc .twc-site .board { height: 76px; background: ${fair('bg-site.jpg?1')} 2.17% -273px / 2016.67% 411px no-repeat; }
       .twc .twc-site .shelf { height: 6px; background-size: 151.25% 411px; background-position: 8.13% -350px; }
       .twc .twc-site .foot { height: 54px; background-size: 103.42% 411px; background-position: 50% -356px; }
       .twc .twc-site .foot .tw2gui_progressbar { position: absolute; left: 62px; right: 134px; top: 19px; }
@@ -1236,12 +1240,15 @@
       .twc .twc-site .foot .icon.done { right: 88px; background-position: 0 0; }
       .twc .twc-site .foot .walk { position: absolute; top: -3px; right: 12px; width: 56px; height: 56px; border: 0; padding: 0; cursor: pointer;
         background: url("${cdn}/images/fingerboard/fingerboard_fair.png") no-repeat; }
-      .twc .twc-tile { position: relative; width: 69px; height: 76px; background: ${fair('bg-site.jpg?1')} -84px -197px no-repeat; }
+      .twc .twc-tile { position: relative; flex: none; width: 69px; height: 76px; background: ${fair('bg-site.jpg?1')} -84px -197px no-repeat; }
       .twc .twc-tile > .pic { position: absolute; left: 8px; top: 7px; width: 53px; height: 53px; border: 0; padding: 0; background: none; cursor: pointer; }
       .twc .twc-tile > .pic img { width: 53px; height: 53px; display: block; }
       .twc .twc-tile > .pic:hover img { filter: brightness(1.15); }
       .twc .twc-tile.off > .pic img { opacity: .45; }
       .twc .twc-tile .pct { position: absolute; left: 4px; top: 61px; width: 58px; height: 14px; padding-top: 2px; box-sizing: border-box; text-align: center; font: bold 9px/11px Arial, sans-serif; color: rgb(255, 94, 94); }
+      .twc .twc-tile.inter .pct { color: #ffd591; }
+      .twc .twc-tile .gear { position: absolute; right: 9px; top: 45px; font: normal 11px/13px Arial, sans-serif; color: #ffd591; text-shadow: 0 0 2px #000, 0 0 2px #000; pointer-events: none; }
+      .twc .twc-tile .count.extra { background: rgba(47, 107, 31, .9); }
       .twc .twc-tile.enough .pct { color: rgb(136, 255, 136); }
       .twc .twc-tile .count { position: absolute; left: 10px; top: 45px; min-width: 23px; height: 12px; padding: 0 2px; text-align: center; color: #fff; font: bold 10px/12px Arial, sans-serif;
         background: rgba(127, 111, 85, .85); border-radius: 0 2px; box-shadow: #000 1px -1px 2px; pointer-events: none; }
@@ -1481,23 +1488,41 @@
       }
     }
   }
-  // Police na celú šírku: počet priehradiek podľa šírky okna (69 px, jemne sa prispôsobia) a prázdne na konci posledného radu.
+  // Police majú presne toľko priehradiek, koľko je položiek. Počet stĺpcov sa zvolí tak, aby posledný rad vyšiel
+  // čo najplnší; ak nevyjde, je v strede a kraje vyplnia dosky (ako tretí rad v okne jarmoku).
   const SLOT = 69;
+  function shelfColumns(count, width) {
+    const most = Math.max(1, Math.round(width / SLOT));
+    let best = most;
+    const spare = c => Math.ceil(count / c) * c - count;
+    for (let c = most - 1; c >= Math.max(1, most - 3); c--) if (spare(c) < spare(best)) best = c;
+    return best;
+  }
   function fillShelves() {
-    for (const tiles of root.querySelectorAll('.twc-site .tiles')) {
-      const width = tiles.parentElement.clientWidth;
-      if (!width || tiles.dataset.width === String(width)) continue;
-      tiles.dataset.width = String(width);
-      const columns = Math.max(1, Math.round(width / SLOT));
-      tiles.style.gridTemplateColumns = `repeat(${columns}, ${SLOT}px)`;
-      tiles.style.zoom = String(width / (columns * SLOT));
-      tiles.querySelectorAll('.empty').forEach(x => x.remove());
-      const used = tiles.children.length;
-      for (let i = used; i % columns || !i; i++) {
-        const slot = document.createElement('div');
-        slot.className = 'twc-tile empty';
-        tiles.appendChild(slot);
+    for (const shelf of root.querySelectorAll('.twc-site .tiles')) {
+      const width = shelf.parentElement.clientWidth;
+      if (!width || shelf.dataset.width === String(width)) continue;
+      shelf.dataset.width = String(width);
+      const tiles = [...shelf.querySelectorAll('.twc-tile')];
+      const columns = shelfColumns(tiles.length, width);
+      shelf.style.zoom = String(width / (columns * SLOT));
+      const lines = [];
+      for (let i = 0; i < tiles.length; i += columns) {
+        const line = document.createElement('div');
+        line.className = 'line';
+        const row = tiles.slice(i, i + columns);
+        const side = (columns - row.length) * SLOT / 2;
+        const boards = side ? Math.max(1, Math.round(side / 36)) : 0;
+        const planks = () => Array.from({ length: boards }, () => {
+          const board = document.createElement('div');
+          board.className = 'board';
+          board.style.width = `${side / boards}px`;
+          return board;
+        });
+        line.append(...planks(), ...row, ...planks());
+        lines.push(line);
       }
+      shelf.replaceChildren(...lines);
     }
   }
   let syncQueued = false;
@@ -1961,7 +1986,8 @@
     const image = gameItem(item)?.image;
     const value = my?.qty ?? (free ? Math.min(free, max) : '');
     const html = `<div class="twc-give"><div class="pic"><span>${image ? `<img src="${escapeHtml(image)}" alt="">` : ''}</span></div><div class="txt">
-      <b>${escapeHtml(name)}</b> – ${escapeHtml(row.left ? t('giveLeft')(fmt(row.left), fmt(row.need)) : t('giveDone'))}
+      <b>${escapeHtml(name)}</b> – ${escapeHtml(row.left ? t('giveLeft')(fmt(row.left), fmt(row.need)) : row.extra ? t('giveExtra')(fmt(row.extra)) : t('giveDone'))}
+      ${v.inters.includes(row) ? `<small>${escapeHtml(t('interHint'))}</small>` : ''}
       ${!allowed ? `<small><b>${escapeHtml(t('noTradeTitle'))}</b></small>` : max ? `<div>${escapeHtml(t('giveAsk'))}</div>
         <div class="amount"><input class="item_popup_input" type="text" inputmode="numeric" value="${value}" aria-label="${escapeHtml(t('giveAsk'))}"><span class="item_count_scrolls"><img class="raise" src="/images/scrollbar/scroll_up.png" alt="+"><img class="lower" src="/images/scrollbar/scroll_down.png" alt="−"></span><span class="item_popup_max_count">(${max})</span></div>
         <small>${escapeHtml(t('freeBag')(free === null ? null : fmt(free)))}${my ? ` ${escapeHtml(t('mineNow')(fmt(my.qty)))} (<button type="button" data-give-cancel>${t('cancelShort')}</button>).` : ''}</small>` : ''}
@@ -2042,29 +2068,30 @@
     const openFirst = (a, b) => Number(a.left === 0) - Number(b.left === 0) || nameOf(a.id).localeCompare(nameOf(b.id));
 
     // Jedna položka na polici: koľko ostáva, kto ju zbiera a koľko percent je prisľúbených.
-    const tile = (g, r) => {
+    const tile = (g, r, isInter) => {
       const name = nameOf(r.id).trim();
       const claims = r.left ? claimsOf(g.id, r.id) : [];
       const mine = claims.some(c => c.player === ch?.id);
       const first = claims.length ? (mine ? t('me') : shortName(claims[0].name)) : '';
       const givers = pledges.filter(p => p.goal === g.id && p.item === r.id);
-      const tip = [t('tileTitle')(name, fmt(r.pledged), fmt(r.need), fmt(r.left)), claims.length ? t('gathering')(claims.map(c => c.name).join(', ')) : '',
+      const tip = [t('tileTitle')(name, fmt(r.pledged), fmt(r.need), fmt(r.left)), isInter ? t('isInter') : '', r.extra ? t('extraTip')(fmt(r.extra)) : '', claims.length ? t('gathering')(claims.map(c => c.name).join(', ')) : '',
         givers.length ? t('gives')(givers.map(p => `${p.name} ${fmt(p.qty)}`).join(', ')) : '', canGive(g, r.id) ? '' : t('noTrade')].filter(Boolean).join(' · ');
       const image = gameItem(r.id)?.image;
       const place = r.left && DATA.raws[r.id] ? nearestSilverFor(r.id, ch ? Calc.bestJob(r.id, store, ch.level, silverNow).jobId : null) : null;
       const f = r.need > 0 ? Math.min(1, r.pledged / r.need) : 1;
-      return `<div class="twc-tile${r.left ? '' : ' enough'}${canGive(g, r.id) ? '' : ' off'}">
+      return `<div class="twc-tile${isInter ? ' inter' : ''}${r.left ? '' : ' enough'}${canGive(g, r.id) ? '' : ' off'}">
         <button type="button" class="pic" data-tile="${r.id}" data-g="${escapeHtml(g.id)}" title="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">${image ? `<img src="${escapeHtml(image)}" alt="">` : escapeHtml(name)}</button>
         ${claims.length ? `<span class="who${mine ? ' me' : ''}">${escapeHtml(first)}${claims.length > 1 ? ` +${claims.length - 1}` : ''}</span>` : ''}
-        ${r.left ? `<span class="count">${fmt(r.left)}</span>` : ''}
+        ${r.left ? `<span class="count">${fmt(r.left)}</span>` : r.extra ? `<span class="count extra">+${fmt(r.extra)}</span>` : ''}
+        ${isInter ? '<span class="gear" aria-hidden="true">⚒</span>' : ''}
         ${place ? `<button type="button" class="star${place.type === 'g' ? ' gold' : ''}" data-silver-go="${place.x},${place.y}" title="${escapeHtml(T[lang].silverStar(jobName(place.id) || String(place.id), fmtWay(place.way), place.type === 'g'))}">★</button>` : ''}
         <span class="pct">${pctText(f)}</span>
         ${DATA.raws[r.id] ? `<button type="button" class="compass" data-compass="${r.id}" title="${t('compass')}" aria-label="${t('compass')}"></button>` : ''}</div>`;
     };
-    const site = (g, v, rows) => `<div class="twc-site">
+    const site = (g, v) => `<div class="twc-site">
         <div class="head"><span>${escapeHtml(t('siteHead')(`${nameOf(g.item).trim()} – ${fmt(g.target)} ${t('pcs')}`))}</span></div>
         <div class="build">${progress(v.ready, t('siteReady')(pctText(v.ready)))}<button class="btn" type="button" data-g="${escapeHtml(g.id)}" data-gview="list">${escapeHtml(t('siteOrders')(ordersOf(g.id, ch).length))}</button></div>
-        <div class="tiles">${[...rows].sort(openFirst).map(r => tile(g, r)).join('')}</div>
+        <div class="tiles">${[...v.raws].sort(openFirst).map(r => tile(g, r, false)).join('')}${[...v.inters].sort(openFirst).map(r => tile(g, r, true)).join('')}</div>
         <div class="shelf"></div>
         <div class="foot"><div class="icon start"></div><div class="icon done"></div>${progress(v.promised, t('sitePromised')(pctText(v.promised)))}
           <button type="button" class="walk" data-town="1" title="${t('siteTown')}" aria-label="${t('siteTown')}"></button></div>
@@ -2126,7 +2153,7 @@
     const cards = teamGoals().map(goal => {
       const v = Pledge.view(goal, pledges);
       const gid = escapeHtml(goal.id);
-      const views = [['raw', t('vRaw'), v.raws.length], ...(v.inters.length ? [['inter', t('vInter'), v.inters.length]] : []), ['list', t('vList'), v.list.length]];
+      const views = [['raw', t('vRaw'), v.raws.length + v.inters.length], ['list', t('vList'), v.list.length]];
       const current = views.some(([id]) => id === goalView.get(goal.id)) ? goalView.get(goal.id) : 'raw';
       const hours = v.list.filter(p => p.player === ch?.id && p.state === 'open').reduce((n, p) => n + myHoursFor(p.item, p.qty - p.have), 0);
       return { progress: v.ready, html: `<details class="goal" data-goal="${gid}" ${closedGoals.has(goal.id) ? '' : 'open'}>
@@ -2137,7 +2164,7 @@
           <span class="grow"></span>
           ${Calc.product(goal.item) ? `<button class="link" type="button" data-toplan="${goal.item}" data-missing="${goal.target}" title="${t('toPlanTitle')}">${t('toPlan')} (${fmt(goal.target)})</button>` : ''}
           <button class="link" type="button" data-goaldel="${gid}" ${off}>${t('delGoal')}</button></div>
-        ${current === 'list' ? `<div class="list">${listTable(goal, v)}</div>` : site(goal, v, current === 'inter' ? v.inters : v.raws)}</details>` };
+        ${current === 'list' ? `<div class="list">${listTable(goal, v)}</div>` : site(goal, v)}</details>` };
     }).sort((a, b) => Number(a.progress >= 1) - Number(b.progress >= 1)).map(x => x.html).join('');
 
     box.innerHTML = `<div class="twc-team-top">
