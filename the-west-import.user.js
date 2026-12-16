@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         The West – remeselná kalkulačka
 // @namespace    https://github.com/jurajgallusads-stack/the-west-import
-// @version      4.3.1
+// @version      4.3.2
 // @description  Remeselná kalkulačka priamo v hre: suroviny, batoh, vhodné práce, hodiny a energia. Dnešné strieborné práce z mapy s navigáciou. Tím: spoločné ciele, kto koľko dá, a poptávky na trh podľa zoznamu.
 // @match        https://*.the-west.cz/game.php*
 // @match        https://*.the-west.sk/game.php*
@@ -1508,15 +1508,12 @@
       }
     }
   }
-  // Police majú presne toľko priehradiek, koľko je položiek. Počet stĺpcov sa zvolí tak, aby posledný rad vyšiel
-  // čo najplnší; ak nevyjde, je v strede a kraje vyplnia dosky (ako tretí rad v okne jarmoku).
+  // Police majú presne toľko priehradiek, koľko je položiek. Veľkosť priehradky je pri každom cieli rovnaká (ako v okne
+  // jarmoku), položky sa rozdelia do radov rovnomerne; rad je v strede a kraje vyplnia dosky (ako tretí rad na jarmoku).
   const SLOT = 69;
-  function shelfColumns(count, width) {
-    const most = Math.max(1, Math.round(width / SLOT));
-    let best = most;
-    const spare = c => Math.ceil(count / c) * c - count;
-    for (let c = most - 1; c >= Math.max(1, most - 3); c--) if (spare(c) < spare(best)) best = c;
-    return best;
+  function shelfRows(count, columns) {
+    const rows = Math.ceil(count / columns);
+    return Array.from({ length: rows }, (_, i) => Math.floor(count / rows) + (i < count % rows ? 1 : 0));
   }
   function fillShelves() {
     for (const shelf of root.querySelectorAll('.twc-site .tiles')) {
@@ -1524,13 +1521,13 @@
       if (!width || shelf.dataset.width === String(width)) continue;
       shelf.dataset.width = String(width);
       const tiles = [...shelf.querySelectorAll('.twc-tile')];
-      const columns = shelfColumns(tiles.length, width);
+      const columns = Math.max(1, Math.round(width / SLOT));
       shelf.style.zoom = String(width / (columns * SLOT));
       const lines = [];
-      for (let i = 0; i < tiles.length; i += columns) {
+      for (const size of shelfRows(tiles.length, columns)) {
         const line = document.createElement('div');
         line.className = 'line';
-        const row = tiles.slice(i, i + columns);
+        const row = tiles.splice(0, size);
         const side = (columns - row.length) * SLOT / 2;
         const boards = side ? Math.max(1, Math.round(side / 36)) : 0;
         const planks = () => Array.from({ length: boards }, () => {
