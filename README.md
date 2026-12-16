@@ -17,7 +17,7 @@ Používateľský skript pre Tampermonkey na českých a slovenských svetoch Th
 
 ## Inštalácia
 
-1. S nainštalovaným Tampermonkey otvor [inštalačný súbor](https://raw.githubusercontent.com/jurajgallusads-stack/the-west-import/main/the-west-import.user.js) a potvrď inštaláciu (alebo aktualizáciu na verziu 4.1.0). Pri aktualizácii môže Tampermonkey požiadať o povolenie pripojenia na script.google.com, to je pre časť Tím.
+1. S nainštalovaným Tampermonkey otvor [inštalačný súbor](https://raw.githubusercontent.com/jurajgallusads-stack/the-west-import/main/the-west-import.user.js) a potvrď inštaláciu (alebo aktualizáciu na verziu 4.2.0). Pri aktualizácii môže Tampermonkey požiadať o povolenie pripojenia na script.google.com, to je pre časť Tím.
 2. Obnov stránku herného sveta. Ak sa ikona neobjaví, skontroluj [povolenie používateľských skriptov v Tampermonkey](https://www.tampermonkey.net/faq.php?locale=en&q=Q209).
 
 ## Používanie
@@ -33,8 +33,8 @@ Do cieľa sa ráta **iba to, čo niekto výslovne prisľúbi**, nie obsah batoho
 
 1. Správca tímu raz nastaví tímový skript v Google Apps Script a dostane **tímový kód** (začína `TWTIM:`). Pošle ho hráčom z tímu. Kód nezverejňuj: kto ho má, môže meniť ciele a príspevky.
 2. V kalkulačke otvor **Tím**, klikni **Pripojiť tím** a vlož kód (iba raz).
-3. **Cieľ:** vyber výrobok a počet a klikni **Pridať cieľ**. Rozpíše sa na suroviny a medziprodukty.
-4. **Stavenisko:** cieľ vyzerá ako stavenisko jarmoku. Na policiach sú suroviny alebo medziprodukty (prepneš ich nad policami), pri každej koľko kusov ostáva a koľko percent je prisľúbených. Horný ukazovateľ je nazbierané, dolný prisľúbené. Na policiach je 20 miest, ďalšie položky sú pod šípkou.
+3. **Cieľ:** vyber výrobok a počet a klikni **Pridať cieľ**. Rozpíše sa na suroviny a medziprodukty. Ciele sú pod sebou a šípkou pri názve ich skryješ alebo zobrazíš (kalkulačka si to pamätá).
+4. **Stavenisko:** cieľ vyzerá ako stavenisko jarmoku. Na policiach sú suroviny alebo medziprodukty (prepneš ich nad policami), pri každej koľko kusov ostáva a koľko percent je prisľúbených. Horný ukazovateľ je nazbierané, dolný prisľúbené. Police sú cez celú šírku okna a radov je toľko, koľko treba.
    - **Zbieram:** klikni na položku a potom na **Zbieram**. Tvoje meno sa ukáže na položke, v jej okienku aj v zozname, takže ju nehľadá niekto ďalší. Počet netreba zadávať. Odhlásiš sa cez **Už nezbieram**.
    - **Dám:** v tom istom okienku zadaj počet a klikni **Dám**. Pole je predvyplnené tým, čo máš voľné v batohu. Prisľúbiť sa dá aj to, čo ešte len nazbieraš.
    - ★ = položka sa dá dnes zbierať na striebornej alebo zlatej práci (klik ukáže miesto na mape). Kompas pri položke otvorí herné hľadanie práce na minimape.
