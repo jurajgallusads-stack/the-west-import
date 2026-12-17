@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         The West – porovnanie setov
 // @namespace    https://github.com/jurajgallusads-stack/the-west-import
-// @version      2.4.0
+// @version      2.5.0
 // @description  Porovná tvoje oblečenie s tým, čo sa dá v tvojom svete práve zohnať (obchody, Union Pacific, truhly, trh), pre zvolený level, vrátane vylepšení ★1–★5 a set bonusov (rýchlosť, XP, zber produktov, šťastie, peniaze, boj o pevnosť, útok v súboji chladnou aj strelnou zbraňou).
 // @match        https://*.the-west.cz/game.php*
 // @match        https://*.the-west.sk/game.php*
@@ -23,11 +23,12 @@
     ['drop', 'Zber produktov', '%'], ['luck', 'Šťastie', '%'], ['dollar', 'Peniaze', '%'], ['regen', 'Regenerácia', '%'], ['job', 'Pracovné body (všetky práce)', ''],
     ['build_lp', 'Stavba mesta – pracovné body', ''], ['hp', 'Životy (HP)', ''], ['fort_dmg', 'Boj – dmg na zásah (zbraň do pevnosti)', ''],
     ['fort_atk', 'Boj – hodnota útoku (útočník)', ''], ['fort_defv', 'Boj – hodnota obrany (obranca)', ''], ['fort_res', 'Boj – odpor obrancu', ''],
+    ['fort_all', 'Boj – celkovo (dmg aj výdrž, útok aj obrana)', ''],
     ['fort_att', 'Boj – útok: dmg na výstrel', ''], ['fort_def', 'Boj – obrana: dmg × (1 + odpor/100)', ''],
     ['duel_atk', 'Súboj – útočná hodnota (Mierenie + Vystupovanie)', ''], ['duel_hit', 'Súboj – šanca na zásah', '%'],
     ['duel_melee', 'Súboj – útok chladnou zbraňou: dmg za súboj', ''], ['duel_fire', 'Súboj – útok strelnou zbraňou: dmg za súboj', '']
   ];
-  const SORTS = [['cat', 'Kategórie (podľa eventu)'], ['experience', 'Najviac XP'], ['travel', 'Najrýchlejší pohyb po mape (zviera × predmety)'], ['speed', 'Najviac rýchlosti z predmetov'], ['animal', 'Najrýchlejšie zviera'], ['drop', 'Najviac zberu produktov'], ['luck', 'Najviac šťastia'], ['dollar', 'Najviac peňazí'], ['job', 'Najviac pracovných bodov'], ['luckjob', 'Šťastie + pracovné body (min. hranica)'], ['fort_att', 'Boj o pevnosť – útok (najväčší dmg)'], ['fort_def', 'Boj o pevnosť – obrana (odpor + dmg)'], ['duel_melee', 'Súboj – útok chladnou zbraňou (najväčší dmg)'], ['duel_fire', 'Súboj – útok strelnou zbraňou (najväčší dmg)'], ['build_lp', 'Stavba mesta (pracovné body)'], ['az', 'Abecedne']];
+  const SORTS = [['total', '⭐ Celkovo pre mňa (všetky bonusy + boj)'], ['cat', 'Kategórie (podľa eventu)'], ['experience', 'Najviac XP'], ['travel', 'Najrýchlejší pohyb po mape (zviera × predmety)'], ['speed', 'Najviac rýchlosti z predmetov'], ['animal', 'Najrýchlejšie zviera'], ['drop', 'Najviac zberu produktov'], ['luck', 'Najviac šťastia'], ['dollar', 'Najviac peňazí'], ['job', 'Najviac pracovných bodov'], ['luckjob', 'Šťastie + pracovné body (min. hranica)'], ['fort_all', 'Boj o pevnosť – celkovo (dmg + výdrž)'], ['fort_att', 'Boj o pevnosť – útok (najväčší dmg)'], ['fort_def', 'Boj o pevnosť – obrana (odpor + dmg)'], ['duel_melee', 'Súboj – útok chladnou zbraňou (najväčší dmg)'], ['duel_fire', 'Súboj – útok strelnou zbraňou (najväčší dmg)'], ['build_lp', 'Stavba mesta (pracovné body)'], ['az', 'Abecedne']];
   const EVENTS = [
     [/dod|dead/i, 'Day of the Dead'], [/oktoberfest/i, 'Oktoberfest'], [/easter/i, 'Veľká noc'], [/independence/i, 'Deň nezávislosti'],
     [/valentine/i, 'Valentín'], [/holiday|christmas|xmas|dedmoroz|santa/i, 'Vianoce'], [/birthday|b_day|bday/i, 'Narodeniny'],
@@ -65,13 +66,35 @@
   const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } };
 
   // ---------- výpočet (používa vlastnú kalkulačku hry) ----------
-  const NOUNIT = { fort_res: 1, job: 1, ride: 1, flexibility: 1, build_lp: 1, fort_att: 1, fort_def: 1, hp: 1, fort_dmg: 1, fort_atk: 1, fort_defv: 1, duel_atk: 1, duel_melee: 1, duel_fire: 1 };
+  const NOUNIT = { fort_all: 1, fort_res: 1, job: 1, ride: 1, flexibility: 1, build_lp: 1, fort_att: 1, fort_def: 1, hp: 1, fort_dmg: 1, fort_atk: 1, fort_defv: 1, duel_atk: 1, duel_melee: 1, duel_fire: 1 };
   // Odvodené merania (hodnota pre prázdne oblečenie nie je 0, preto sa pri jednotlivých kusoch odpočíta)
-  const ABS = { hp: 1, fort_dmg: 1, fort_atk: 1, fort_defv: 1, fort_res: 1, fort_att: 1, fort_def: 1, build_lp: 1, duel_atk: 1, duel_hit: 1, duel_melee: 1, duel_fire: 1 };
+  const ABS = { fort_all: 1, hp: 1, fort_dmg: 1, fort_atk: 1, fort_defv: 1, fort_res: 1, fort_att: 1, fort_def: 1, build_lp: 1, duel_atk: 1, duel_hit: 1, duel_melee: 1, duel_fire: 1 };
   const fmtV = (k, v) => (ABS[k] ? '' : v > 0 ? '+' : '') + v + (NOUNIT[k] ? '' : ' %');
-  const DERIVED = { travel: 1, luckjob: 1, fort_att: 1, fort_def: 1, build_lp: 1, duel_melee: 1, duel_fire: 1 };
+  const DERIVED = { total: 1, fort_all: 1, travel: 1, luckjob: 1, fort_att: 1, fort_def: 1, build_lp: 1, duel_melee: 1, duel_fire: 1 };
   // duelT/duelD/duelR = referenčný súper v súboji: taktika, uhýbanie, odpor (Húževnatosť proti chladnej, Reflex proti strelnej zbrani)
   const PARAM = { minJob: 300, dRef: 100, duelT: 200, duelD: 200, duelR: 200 };
+  // Celkové hodnotenie: každá oblasť sa porovná s tým, čo máš práve na sebe (o koľko % lepšia alebo horšia),
+  // a oblasti sa spoja podľa dôležitosti 0–10. Predvolená dôležitosť je podľa triedy postavy.
+  const AREAS = { work: ['💼', 'Práca', 'XP, zber produktov, šťastie, peniaze a pracovné body'], fort: ['🏰', 'Pevnosť', 'Dmg, presnosť, životy, uhýbanie a odpor, v útoku aj obrane'],
+    build: ['🔨', 'Stavba', 'Pracovné body pri stavbe mesta'], move: ['🐎', 'Pohyb', 'Celková rýchlosť pohybu po mape'], duel: ['⚔️', 'Súboj', 'Dmg za súboj lepšou z dvoch zbraní'] };
+  const CLASSW = { worker: { work: 10, fort: 5, build: 2, move: 1, duel: 0 }, soldier: { work: 5, fort: 10, build: 0, move: 1, duel: 0 }, duelist: { work: 4, fort: 3, build: 0, move: 1, duel: 10 }, adventurer: { work: 10, fort: 3, build: 0, move: 3, duel: 0 } };
+  const WEIGHT = {}; // naplní sa pri otvorení okna, keď už hra pozná triedu postavy
+  const hasPremium = b => { try { return !!Premium.hasBonus(b); } catch (e) { return false; } };
+  const STONE = 80; // bez zbrane do pevnosti strieľa každý kameňom (50–110)
+  let _ref = {};
+  const worn = () => { const o = {}; for (const sl of SL) { try { const w = Wear.wear[sl]; if (w && w.obj) o[sl] = { base: Math.floor(w.obj.item_id / 1000), lvl: w.obj.item_id % 1000 }; } catch (e) { } } return o; };
+  const refAreas = L => _ref[L] || (_ref[L] = compute(worn(), L, false, true).areas);
+  const areaChange = (a, b) => Object.fromEntries(Object.keys(AREAS).map(k => [k, Math.round((b[k] / a[k] - 1) * 1000) / 10]));
+  // vážený geometrický priemer pomerov, výsledok v % (0 = rovnako dobré ako porovnávané oblečenie)
+  function overall(a, b) {
+    let sum = 0, n = 0;
+    for (const k in AREAS) { const w = WEIGHT[k]; if (!(w > 0)) continue; sum += w * Math.log(Math.min(20, Math.max(.05, b[k] / a[k]))); n += w; }
+    return n ? (Math.exp(sum / n) - 1) * 100 : 0;
+  }
+  const areasOf = (o, d) => ({
+    work: Math.pow(['experience', 'drop', 'luck', 'dollar'].reduce((m, k) => m * Math.max(.1, 1 + o[k] / 100), 1) * Math.max(.1, 1 + o.job / 500), 1 / 5),
+    fort: Math.max(.1, d.fort_all), build: Math.max(1, d.build_lp), move: Math.max(1, 100 + o.travel), duel: Math.max(1, d.duel_melee, d.duel_fire)
+  });
   let _baseRide = null;
   function baseRide() {
     if (_baseRide === null) { try { _baseRide = (CharacterSkills.skills.ride.points || 0) + (CharacterSkills.attributes.flexibility.points || 0); } catch (e) { _baseRide = 0; } }
@@ -95,6 +118,7 @@
   // (hráči namerali až +100 %; tu rastie plynule do +100 % pri náskoku 50 bodov). Obrana súpera = Uhýbanie + 5.
   // Dmg = priemer zbrane (+ bonus poškodenia) × násobok podľa (Sila úderu alebo Streľba − odpor súpera), 25 % až 175 %.
   const DUELC = ['aim', 'appearance', 'punch', 'shot', 'wm', 'wf', 'dmgb'];
+  const TOTC = ['experience', 'drop', 'luck', 'dollar', 'job', 'animal', 'ride', 'speed'], TOTX = [...new Set([...FORTC, 'build', 'repair', ...DUELC])];
   const DMGTAB = [[-100, 25], [-55, 30], [-40, 35], [-30, 40], [-20, 55], [-10, 70], [-5, 85], [-3, 90], [0, 100], [3, 110], [5, 115], [10, 130], [20, 145], [30, 160], [40, 165], [55, 170], [100, 175]];
   const dmgMult = d => {
     if (d <= DMGTAB[0][0]) return DMGTAB[0][1] / 100;
@@ -115,7 +139,10 @@
   }
   function derive(x, L, ref) {
     const b = baseSkills(), lp = (Character.lifePointPerHealthSkill || 10), lpb = (Character.lifePointPerHealthSkillBonus || 0);
-    const S = k => Math.max(0, (b[k] || 0) + (x[k] || 0));
+    // Bonus triedy v boji o pevnosť (s prémiou charakteru dvojnásobný): robotník +20 % Mierenie a Uhýbanie, vojak +25 % Vodcovstvo.
+    const twice = hasPremium('character') ? 2 : 1, cls = Character.charClass;
+    const boost = cls === 'worker' ? { aim: 1 + .2 * twice, dodge: 1 + .2 * twice } : cls === 'soldier' ? { leadership: 1 + .25 * twice } : {};
+    const raw = k => Math.max(0, (b[k] || 0) + (x[k] || 0)), S = k => raw(k) * (boost[k] || 1);
     const Ld = S('leadership'), hp = 100 + (L - 1) * lp + S('health') * (lp + lpb);
     const beg = Math.max(0, 15 * (1 - L / 250));
     const dmg = ((x.dmgw || 0) + (x.fds || 0)) * (1 + Ld / hp);
@@ -128,16 +155,19 @@
     const fort_att = dmg * aA / (aA + R);
     // obrana (obranca, Nastražiť pasce): dmg na výstrel × (1 + odpor / 100) – čo najväčší odpor aj dmg naraz
     const fort_def = dmg * aD / (aD + R) * (1 + res(S('pitfall')) / 100);
-    const build_lp = (3 * S('build') + S('repair') + Ld + (x.job || 0)) * (Character.charClass === 'worker' ? 1.05 : 1);
+    const build_lp = (3 * raw('build') + raw('repair') + raw('leadership') + (x.job || 0)) * (cls === 'worker' ? 1 + .05 * twice : 1);
+    // výdrž: koľko výstrelov súpera s útokom 100 vydržíš (životy, odpor, úhyb)
+    const last = h => hp * (1 + res(h) / 100) * (R + dfv(h)) / R;
+    const fort_all = Math.pow(fort_att * last(S('hide')) * dmg * aD / (aD + R) * last(S('pitfall')), 1 / 4);
     const luckjob = (x.luck || 0) * 100 - Math.max(0, PARAM.minJob - (x.job || 0));
-    return Object.assign({ hp, fort_dmg: dmg, fort_atk: aA, fort_defv: dD, fort_res: res(S('pitfall')), fort_att, fort_def, build_lp, luckjob }, duel(x, L, ref));
+    return Object.assign({ hp, fort_dmg: dmg, fort_atk: aA, fort_defv: dD, fort_res: res(S('pitfall')), fort_all, fort_att, fort_def, build_lp, luckjob }, duel(x, L, ref));
   }
-  function compute(sel, L, ref) {
+  function compute(sel, L, ref, noTotal) {
     const ch = { level: L };
     const t = { animal: 0, speed: 0, experience: 0, drop: 0, luck: 0, dollar: 0, regen: 0, job: 0, ride: 0, flexibility: 0,
       leadership: 0, aim: 0, dodge: 0, hide: 0, pitfall: 0, health: 0, build: 0, repair: 0, strength: 0, dexterity: 0, charisma: 0,
       appearance: 0, punch: 0, shot: 0, wm: 0, wf: 0,
-      damage: 0, wdmg: 0, fort_offense: 0, fort_defense: 0, fort_offense_sector: 0, fort_defense_sector: 0, fort_damage_sector: 0, fort_resistance: 0 };
+      damage: 0, wdmg: STONE, fort_offense: 0, fort_defense: 0, fort_offense_sector: 0, fort_defense_sector: 0, fort_damage_sector: 0, fort_resistance: 0 };
     const add = (x, e) => {
       if (!x || !(x.key in t) || x.key === 'animal' || x.key === 'wdmg' || x.key === 'wm' || x.key === 'wf') return;
       if (x.key === 'job' && e && e.type === 'job' && e.job !== 'all') return;
@@ -148,11 +178,14 @@
       const p = sel[s]; if (!p || !p.base) continue;
       const it = ItemManager.get(p.base * 1000 + (p.lvl || 0)) || ItemManager.get(p.base * 1000); if (!it) continue;
       const bx = new west.item.BonusExtractor(ch, it.item_level || 0);
-      for (const e of ((it.bonus && it.bonus.item) || [])) add(bx.getExportValue(e), e);
+      // Bonus poškodenia platí iba pre zbraň, na ktorej je. Hra ho (aj s vylepšením) zaráta v getDamage.
+      const arm = /_arm$/.test(s);
+      for (const e of ((it.bonus && it.bonus.item) || [])) { const v = bx.getExportValue(e); if (!(arm && v && v.key === 'damage')) add(v, e); }
+      const dm = arm && it.damage ? (it.getDamage ? it.getDamage(ch) : { min: +it.damage.damage_min || 0, max: +it.damage.damage_max || 0 }) : null;
       if (it.speed) t.animal = Math.max(t.animal, 1 / it.speed - 1);
-      if (s === 'left_arm' && it.damage) t.wdmg = ((+it.damage.damage_min || 0) + (+it.damage.damage_max || 0)) / 2;
+      if (s === 'left_arm' && dm) t.wdmg = (dm.min + dm.max) / 2;
       // zbraň do súboja: strelná (sub_type „shot“) alebo chladná (ostatné)
-      if (s === 'right_arm' && it.damage) t[it.sub_type === 'shot' ? 'wf' : 'wm'] = ((+it.damage.damage_min || 0) + (+it.damage.damage_max || 0)) / 2;
+      if (s === 'right_arm' && dm) t[it.sub_type === 'shot' ? 'wf' : 'wm'] = (dm.min + dm.max) / 2;
       if (it.set) cnt[it.set] = (cnt[it.set] || 0) + 1;
     }
     const sets = [];
@@ -176,18 +209,20 @@
       appearance: t.appearance + t.charisma, punch: t.punch + t.strength, shot: t.shot + t.dexterity, wm: t.wm, wf: t.wf, dmgb: t.damage };
     o.x = x;
     const d = derive(x, L, ref);
-    for (const k of ['hp', 'fort_dmg', 'fort_atk', 'fort_defv', 'fort_att', 'build_lp']) o[k] = Math.round(d[k]);
+    for (const k of ['hp', 'fort_dmg', 'fort_atk', 'fort_defv', 'fort_all', 'fort_att', 'build_lp']) o[k] = Math.round(d[k]);
     o.fort_def = Math.round(d.fort_def);
     o.fort_res = Math.round(d.fort_res * 10) / 10;
     o.luckjob = Math.round(d.luckjob * 10) / 10;
     o.duel_atk = Math.round(d.duel_atk); o.duel_hit = Math.round(d.duel_hit * 10) / 10;
     o.duel_melee = Math.round(d.duel_melee); o.duel_fire = Math.round(d.duel_fire);
     o.sets = sets;
+    o.areas = areasOf(o, d);
+    if (!noTotal) o.total = Math.round(overall(refAreas(L), o.areas) * 10) / 10;
     return o;
   }
 
   const _empty = {};
-  const clearValCaches = () => { for (const o of [single, setCache, _empty]) for (const k in o) delete o[k]; };
+  const clearValCaches = () => { _ref = {}; for (const o of [single, setCache, _empty]) for (const k in o) delete o[k]; };
   const emptyVal = L => _empty[L + '|' + PARAM.minJob] || (_empty[L + '|' + PARAM.minJob] = compute({}, L, true));
   // hodnota jedného predmetu (na zoradenie zoznamov)
   const single = {};
@@ -208,7 +243,7 @@
     }
     return DERIVED[key] ? Math.round(((v[key] || 0) - (emptyVal(L)[key] || 0)) * 10) / 10 : (v[key] || 0);
   }
-  const SORTNAME = { experience: 'XP', travel: 'celková rýchlosť pohybu', ride: 'jazda na koni', speed: 'rýchlosť z predmetov', animal: 'rýchlosť zvieraťa', drop: 'zber produktov', luck: 'šťastie', dollar: 'peniaze', job: 'pracovné body', luckjob: 'šťastie pri min. pracovných bodoch', fort_att: 'boj – útok', fort_def: 'boj – obrana', duel_melee: 'súboj – útok chladnou zbraňou', duel_fire: 'súboj – útok strelnou zbraňou', build_lp: 'stavba mesta' };
+  const SORTNAME = { total: 'celkovo pre mňa', fort_all: 'boj – celkovo', experience: 'XP', travel: 'celková rýchlosť pohybu', ride: 'jazda na koni', speed: 'rýchlosť z predmetov', animal: 'rýchlosť zvieraťa', drop: 'zber produktov', luck: 'šťastie', dollar: 'peniaze', job: 'pracovné body', luckjob: 'šťastie pri min. pracovných bodoch', fort_att: 'boj – útok', fort_def: 'boj – obrana', duel_melee: 'súboj – útok chladnou zbraňou', duel_fire: 'súboj – útok strelnou zbraňou', build_lp: 'stavba mesta' };
   // ---------- odkiaľ sa predmet dá teraz získať ----------
   // 🎒 mám (inventár, na sebe alebo v truhle v inventári) · 🏪 obchod v meste · 🛒 Union Pacific a cestujúci obchodník
   // 🎁 truhla alebo pytel, ktoré sa práve predávajú (Vianoce a pod.) · 🎀 vianočné darčeky z prác · ⚖️ trh (práve v ponuke) · ⛏ nález z prác · 🚫 teraz sa nedá zohnať.
@@ -430,7 +465,8 @@
       const part = (n, ts) => n + ': ' + (ts ? at(ts) : 'nenačítané');
       return (failed ? '⚠ Niečo sa nepodarilo načítať. ' : '') + part('Obchod', data.shopTs) + ' · ' + part('Trh', data.marketTs);
     };
-    return { sources, refresh, update, status };
+    const ready = () => !busy && !!data.shop && !!data.market;
+    return { sources, refresh, update, status, ready };
   })();
 
   let OWNED = {};
@@ -446,10 +482,13 @@
   const allowed = base => (SRC.inv && base in OWNED) || Avail.sources(base).some(s => SRC[s.kind]);
   // Celý set sa ponúkne, iba ak sa dá zohnať každý jeho kus.
   const setOk = si => si.items.length > 0 && si.items.every(id => { const b = baseOfId(id), it = ItemManager.get(b * 1000); return !it || !SL.includes(it.type) || allowed(b); });
-  const tagOf = base => (base in OWNED ? KINDS.inv[0] : '') + [...new Set(Avail.sources(base).map(s => KINDS[s.kind][0]))].filter(x => x !== KINDS.inv[0] || !(base in OWNED)).join('');
+  const tagOf = base => (base in OWNED ? KINDS.inv[0] : '') + [...new Set(Avail.sources(base).map(s => KINDS[s.kind][0]))].filter(x => !(base in OWNED) || (x !== KINDS.inv[0] && x !== KINDS.none[0])).join('');
+  // Úroveň, s ktorou sa kus hodnotí: tvoj skutočný ★, inak zvolené vylepšenie kandidátov.
+  const lvlOwn = (b, cand) => { const it = ItemManager.get(b * 1000), c = it && it.upgradeable ? cand || 0 : 0; return b in OWNED ? Math.max(OWNED[b], c) : c; };
+  const gone = b => !SRC.none && !allowed(b) && Avail.sources(b).every(s => s.kind === 'none');
   // Odkiaľ: krátky text pre rebríček (najlepší zdroj) a všetky zdroje do bubliny.
   const ORDER = ['inv', 'shop', 'up', 'market', 'chest', 'gift', 'drop', 'none'];
-  const srcList = base => [...(base in OWNED ? [{ kind: 'inv', text: 'máš', chance: 100 }] : []), ...Avail.sources(base)]
+  const srcList = base => [...(base in OWNED ? [{ kind: 'inv', text: 'máš', chance: 100 }] : []), ...Avail.sources(base).filter(s => s.kind !== 'none' || !(base in OWNED))]
     .sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || b.chance - a.chance);
   const srcText = s => KINDS[s.kind][0] + ' ' + s.text + (s.chance > 0 && s.chance < 99.5 ? ' (' + (s.chance < 2 ? s.chance.toFixed(1).replace('.', ',') : Math.round(s.chance)) + ' %)' : '');
   const srcHtml = bases => {
@@ -489,7 +528,7 @@
     for (const id in all) {
       const it = all[id];
       if (!it || !it.name || !bySlot[it.type]) continue;
-      if (it.price === 123456 || (it.speed && it.speed < 0.1)) continue; // testovacie predmety (napr. Raketová želva)
+      if ([123456, 666666, 999999].includes(+it.price) || (it.speed && it.speed < 0.1)) continue; // testovacie predmety (napr. Raketová želva)
       if (it.item_id !== (it.item_base_id || Math.floor(it.item_id / 1000)) * 1000) continue;
       const si = it.set && setInfo[it.set];
       bySlot[it.type].push({ base: it.item_base_id || Math.floor(it.item_id / 1000), name: it.name.trim(), lvl: it.level || 0, set: it.set || null, group: si ? si.group : 'Bez setu', year: si ? si.year : '', up: !!it.upgradeable, cls: it.characterClass || null, sex: it.characterSex || null });
@@ -560,6 +599,11 @@
 #twps .optbtn{grid-column:1/-1;display:flex;justify-content:center;margin:2px 0}
 #twps select,#twps input[type=text],#twps input[type=number]{height:24px;box-sizing:border-box;padding:0 6px;border:1px solid #8b6b3f;border-radius:3px;background:#f7efd9;color:#3b2a14;font:12px Arial,sans-serif;box-shadow:inset 0 1px 2px rgba(0,0,0,.18);min-width:0;vertical-align:middle}
 #twps input[type=number]{width:58px;text-align:right}
+#twps input[type=number].wgt{width:44px}
+#twps .lc [hidden]{display:none}
+#twps .verdict{font-size:13px;line-height:1.5;margin:0 0 10px;padding:8px 10px;background:rgba(255,244,205,.6);border:1px solid #a8885a;border-radius:4px}
+#twps .verdict .ar{display:flex;flex-wrap:wrap;gap:2px 16px;margin-top:2px}
+#twps table.list tr.cur td{background:rgba(255,206,90,.35)}
 #twps select:focus,#twps input:focus{outline:none;border-color:#5b3a12;box-shadow:0 0 0 2px rgba(210,155,76,.45)}
 #twps select:disabled{opacity:.45}
 #twps optgroup{font-style:normal;font-weight:bold;color:#5b3a12;background:#ead9ae}
@@ -705,8 +749,11 @@
     installCss();
     const saved = lsGet('twps_state', {});
     loadOwned(); Avail.refresh(); if (saved.src2) Object.assign(SRC, saved.src2); if (saved.minJob != null) { PARAM.minJob = +saved.minJob || 0; clearValCaches(); }
+    Object.assign(WEIGHT, { work: 10, fort: 5, build: 1, move: 1, duel: 1 }, CLASSW[Character.charClass]);
+    for (const k in AREAS) if (saved.weight && saved.weight[k] != null) WEIGHT[k] = Math.max(0, +saved.weight[k] || 0);
+    clearValCaches();
     for (const k of ['duelT', 'duelD', 'duelR']) if (saved[k] != null) { PARAM[k] = Math.max(0, +saved[k] || 0); clearValCaches(); }
-    const st = { L: Character.level, A: saved.A || '(práve oblečené)', selA: {}, selB: saved.selB || {}, sort: saved.sort || 'cat', filter: '', mode: saved.mode || 'sets', slotF: 'all', candLvl: 0, limit: 40 };
+    const st = { L: Character.level, A: saved.A || '(práve oblečené)', selA: {}, selB: saved.selB || {}, sort: saved.sort || 'total', filter: '', mode: saved.mode || 'mine', slotF: 'all', candLvl: 0, limit: 40 };
 
     const w = document.createElement('div'); w.id = 'twps';
     const wn = Object.keys(wardrobe);
@@ -718,14 +765,15 @@
     <label>Zoradiť podľa <select id="twps-sort">${SORTS.map(([k, n]) => `<option value="${k}" ${k === st.sort ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
     <label id="twps-minjobw" title="Šťastie sa maximalizuje len zo zostáv, ktoré majú aspoň toľko pracovných bodov (všetky práce) z oblečenia" ${st.sort === 'luckjob' ? '' : 'hidden'}>min. pracovných bodov <input type="number" id="twps-minjob" min="0" step="10" value="${PARAM.minJob}"></label>
     <label id="twps-duelw" title="Súper, proti ktorému sa ráta útok v súboji. Odpor = Húževnatosť (proti chladnej zbrani) alebo Reflex (proti strelnej) + asi tretina druhého z nich." ${/^duel_/.test(st.sort) ? '' : 'hidden'}>súper: taktika <input type="number" id="twps-duelT" min="0" step="10" value="${PARAM.duelT}"> uhýbanie <input type="number" id="twps-duelD" min="0" step="10" value="${PARAM.duelD}"> odpor <input type="number" id="twps-duelR" min="0" step="10" value="${PARAM.duelR}"></label>
-    <span class="srcf"><b>B berie predmety:</b>${Object.entries(KINDS).map(([k, [icn, n, tip]]) => `<label title="${tip}"><input type="checkbox" data-src="${k}" ${SRC[k] ? 'checked' : ''}> ${icn} ${n}</label>`).join('')}
+    <span class="srcf" id="twps-weights" title="Ako veľmi ti na čom záleží (0 = vôbec, 10 = najviac). Platí pre verdikt a pre zoradenie „Celkovo pre mňa“."><b>Čo je pre mňa dôležité (0–10):</b>${Object.entries(AREAS).map(([k, [icn, n, tip]]) => `<label title="${tip}">${icn} ${n} <input type="number" class="wgt" data-w="${k}" min="0" max="10" value="${WEIGHT[k]}"></label>`).join('')}</span>
+    <span class="srcf" id="twps-srcs"><b>Ponuka berie predmety:</b>${Object.entries(KINDS).map(([k, [icn, n, tip]]) => `<label title="${tip}"><input type="checkbox" data-src="${k}" ${SRC[k] ? 'checked' : ''}> ${icn} ${n}</label>`).join('')}
       <span class="avail"><span id="twps-avail"></span> <button class="btn" id="twps-reload" title="Znova načíta ponuku Union Pacific obchodu a trhu (11 požiadaviek, iba na čítanie)">↻ Obnoviť ponuku</button></span></span>
     <button class="x" id="twps-x" hidden></button></div></div>` + `
 <div class="cols">
   ${panel(`<div class="chead"><h3>A <small>moje oblečenie (dá sa upraviť)</small></h3>
     <div class="tools">
       <div class="pair full"><select id="twps-A" title="Východiskové oblečenie">${wn.map(n => `<option ${n === st.A ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select><div class="btns"><button class="btn" id="twps-Areset" title="Vrátiť A na vybrané oblečenie zo šatníka">↺ Obnoviť</button></div></div>
-      <select id="twps-Aset" class="full" title="Prepíše sloty v A kusmi zvoleného setu (aj keď ho nemáš)">${setOptions(st.sort, st.L)}</select>
+      <select id="twps-Aset" class="full" title="Prepíše sloty v A kusmi zvoleného setu (aj keď ho nemáš)">${setOptions(st.sort, st.L, true)}</select>
       <div class="optbtn"><button class="btn" id="twps-Aopt" title="Poskladá najlepšiu zostavu LEN z vecí, ktoré máš v inventári alebo na sebe (s ich vylepšením), pre zvolený bonus">⚡ Najlepšia kombinácia z môjho inventára</button></div>
     </div>
     </div>
@@ -733,7 +781,7 @@
     <div id="twps-Aoptlog" class="optlog"></div>`)}
   ${panel(`<div class="chead"><h3>B <small>na výber (čo sa dá teraz zohnať)</small></h3>
     <div class="tools">
-      <select id="twps-mode" class="full"><option value="sets" ${st.mode === 'sets' ? 'selected' : ''}>Rebríček: celé sety</option><option value="items" ${st.mode === 'items' ? 'selected' : ''}>Rebríček: jednotlivé kusy a páry (kôň + sedlo, zbrane)</option><option value="mix" ${st.mode === 'mix' ? 'selected' : ''}>Rebríček: najlepšie výmeny (kusy aj celé sety)</option></select>
+      <select id="twps-mode" class="full"><option value="mine" ${st.mode === 'mine' ? 'selected' : ''}>Rebríček: moje veci proti A (čo je lepšie nasadiť)</option><option value="sets" ${st.mode === 'sets' ? 'selected' : ''}>Rebríček: celé sety</option><option value="items" ${st.mode === 'items' ? 'selected' : ''}>Rebríček: jednotlivé kusy a páry (kôň + sedlo, zbrane)</option><option value="mix" ${st.mode === 'mix' ? 'selected' : ''}>Rebríček: najlepšie výmeny (kusy aj celé sety)</option></select>
       <select id="twps-set" class="full">${setOptions(st.sort, st.L, true)}</select>
       <input type="text" id="twps-f" placeholder="Hľadať predmet alebo set…">
       <select id="twps-all" title="Nastaví vylepšenie všetkým kusom v B"><option value="">★ Vylepšenie všetkého v B…</option>${[0, 1, 2, 3, 4, 5].map(i => `<option value="${i}">${i === 0 ? 'bez vylepšenia' : '★' + i}</option>`).join('')}</select>
@@ -744,14 +792,15 @@
     <div id="twps-optlog" class="optlog"></div>`)}
 </div>
 ${panel(`<h4>Porovnanie A a B</h4>
+<div class="verdict" id="twps-verdict"></div>
 <table class="tw res" id="twps-res"></table>
 <div class="sets"><div id="twps-sA"></div><div id="twps-sB"></div></div>
 <div class="note">Počíta sa kalkulačkou hry (bonusy na level, vylepšenia ★1–★5, sety podľa počtu kusov). Celková rýchlosť pohybu = (100 % + zviera + 1 % za bod jazdy) × (100 % + rýchlosť z predmetov), bez prémie a dočasných bonusov. Boj o pevnosť podľa vzorcov InnoGames: útok = Vodcovstvo<sup>0,5</sup> + Mierenie<sup>0,5</sup> + Skrývanie<sup>0,6</sup> (obranca Nastražiť pasce) + bonusy, dmg = (zbraň do pevnosti + bonus poškodenia) × (1 + Vodcovstvo / životy), odpor = 300 × Skrývanie (pasce) / životy + bonus. „Útok“ = priemerný dmg na výstrel proti súperovi s obranou 100, „obrana“ = dmg na výstrel obrancu × (1 + odpor / 100), teda čo najväčší odpor aj dmg naraz. Stavba mesta = 3 × Stavať + Opravy + Vodcovstvo + pracovné body (robotník +5 %). Súboj (wiki The West): útok = Mierenie × bonus + 5, kde bonus rastie do ×2, keď máš o 0–50 bodov viac Vystupovania než súper Taktiky; šanca na zásah = náhodné číslo do útoku proti náhodnému číslu do (Uhýbanie súpera + 5); dmg za súboj = 8 kôl × šanca na zásah × (priemer zbrane do súboja + bonus poškodenia) × 25–175 % podľa rozdielu Sila úderu (chladná zbraň) alebo Streľba (strelná zbraň) − odpor súpera. Súpera (taktika, uhýbanie, odpor) nastavíš hore pri zoradení podľa súboja. Presné vzorce súboja InnoGames nezverejnil, preto je to odhad na porovnanie oblečení. Kus bez zbrane sa v rebríčku hodnotí s referenčnou zbraňou (priemer 3 × level). Počíta sa so schopnosťami tvojej postavy bez oblečenia. 🎒 = máš ho, 🏪 = obchod v meste, 🎉 = event, 🏆 = špeciálne (úlohy, súťaže, staré akcie). ⚠ = predmet je pre inú triedu alebo pohlavie. (lvl X) = vyšší level, než je zadaný.</div>`)}
 <div id="twps-list" style="display:none">${panel(`<h4 id="twps-lt">Rebríček</h4>
   <div class="lc">
     <label>Slot <select id="twps-ls"><option value="all">všetky</option>${SL.map(s => `<option value="${s}">${SN[s]}</option>`).join('')}</select></label>
-    <label>Kandidáti <select id="twps-lv">${[0, 1, 2, 3, 4, 5].map(i => `<option value="${i}">${i === 0 ? 'bez vylepšenia' : '★' + i}</option>`).join('')}</select></label>
-    <span class="hint">Len to, čo B zlepší. „Zmena v B“ = o koľko sa B zlepší, keď kus alebo celý set vložíš na jeho miesto (vrátane rozbitia alebo doplnenia setov).</span></div>
+    <label id="twps-lvw">Kandidáti <select id="twps-lv">${[0, 1, 2, 3, 4, 5].map(i => `<option value="${i}">${i === 0 ? 'bez vylepšenia' : '★' + i}</option>`).join('')}</select></label>
+    <span class="hint" id="twps-lh">Len to, čo B zlepší. „Zmena v B“ = o koľko sa B zlepší, keď kus alebo celý set vložíš na jeho miesto (vrátane rozbitia alebo doplnenia setov).</span></div>
   <div id="twps-lb"></div>`)}</div>`;
     // Okno hry (rám, titulok, presúvanie, zatvorenie robí hra); bez neho obyčajný plávajúci panel.
     const canWin = !!(window.wman && wman.open && window.west && west.gui && west.gui.Window);
@@ -781,7 +830,7 @@ ${panel(`<h4>Porovnanie A a B</h4>
       const m = Math.max(...hs.map(h => h.offsetHeight)); hs.forEach(h => h.style.minHeight = m + 'px');
     });
 
-    const save = () => lsSet('twps_state', { A: st.A, selB: st.selB, sort: st.sort, mode: st.mode, src2: SRC, minJob: PARAM.minJob, duelT: PARAM.duelT, duelD: PARAM.duelD, duelR: PARAM.duelR });
+    const save = () => lsSet('twps_state', { A: st.A, selB: st.selB, sort: st.sort, mode: st.mode, src2: SRC, weight: WEIGHT, minJob: PARAM.minJob, duelT: PARAM.duelT, duelD: PARAM.duelD, duelR: PARAM.duelR });
 
     const paintSlotA = s => {
       const p = st.selA[s]; const it = p && ItemManager.get(p.base * 1000);
@@ -791,8 +840,8 @@ ${panel(`<h4>Porovnanie A a B</h4>
     const paintA = () => {
       for (const s of SL) {
         const p = st.selA[s];
-        $('An-' + s).innerHTML = itemOptions(s, 'cat', '', p ? p.base : null, st.L);
-        $('An-' + s).onchange = e => { const b = +e.target.value; if (b) st.selA[s] = { base: b, lvl: 0 }; else delete st.selA[s]; paintSlotA(s); calc(); };
+        $('An-' + s).innerHTML = itemOptions(s, 'cat', '', p ? p.base : null, st.L, true);
+        $('An-' + s).onchange = e => { const b = +e.target.value; if (b) st.selA[s] = { base: b, lvl: lvlOwn(b) }; else delete st.selA[s]; paintSlotA(s); calc(); };
         paintSlotA(s);
       }
     };
@@ -814,7 +863,7 @@ ${panel(`<h4>Porovnanie A a B</h4>
         if (!allowed(i.base)) continue;
         const own = itemValue(i.base, key, L), sv = i.set ? setValue(i.set, key, L) : 0;
         if (own <= 0 && sv <= 0) { rest.push(i); continue; }
-        const sel = Object.assign({}, st.selB); sel[slot] = { base: i.base, lvl: i.up ? st.candLvl : 0 };
+        const sel = Object.assign({}, st.selB); sel[slot] = { base: i.base, lvl: lvlOwn(i.base, st.candLvl) };
         const d = Math.round(((compute(sel, L)[key] || 0) - base) * 10) / 10;
         if (d > 0) up.push([i, d]); else worse.push([i, d, own > 0 ? own : sv]);
       }
@@ -832,6 +881,7 @@ ${panel(`<h4>Porovnanie A a B</h4>
       const key = st.sort, log = $(side === 'A' ? 'Aoptlog' : 'optlog'), btn = $(side === 'A' ? 'Aopt' : 'opt'), S = side === 'A' ? st.selA : st.selB;
       if (!SORTNAME[key]) { log.innerHTML = '<b style="color:#b00">Hore v „Zoradiť podľa“ najprv vyber bonus (napr. Najrýchlejší pohyb po mape, Najviac XP).</b>'; return; }
       optRunning = true; btn.disabled = true;
+      if (side === 'B') dropGone();
       const L = st.L, unit = NOUNIT[key] ? '' : ' %';
       // A: len veci z inventára a z toho, čo má postava na sebe (s ich skutočným vylepšením)
       let own = null;
@@ -858,6 +908,12 @@ ${panel(`<h4>Porovnanie A a B</h4>
       const NL = {
         travel: { v: o => [o.animal, o.ride, o.speed], f: v => (100 + v[0] + baseRide() + v[1]) * (100 + v[2]) / 100 - 100 },
         luckjob: { v: o => [o.x.luck * 100, o.x.job], f: v => v[0] - Math.max(0, PARAM.minJob - v[1]) },
+        total: { v: o => TOTC.map(k => o[k] || 0).concat(TOTX.map(k => o.x[k] || 0)), f: v => {
+          const o = {}, x = {}; TOTC.forEach((k, i) => o[k] = v[i]); TOTX.forEach((k, i) => x[k] = v[TOTC.length + i]); x.job = o.job; x.luck = o.luck / 100;
+          o.travel = (100 + o.animal + baseRide() + o.ride) * (100 + o.speed) / 100 - 100;
+          return overall(refAreas(L), areasOf(o, derive(x, L)));
+        } },
+        fort_all: { v: o => FORTC.map(k => o.x[k] || 0), f: v => derive(Object.fromEntries(FORTC.map((k, i) => [k, v[i]])), L).fort_all },
         fort_att: { v: o => FORTC.map(k => o.x[k] || 0), f: v => derive(Object.fromEntries(FORTC.map((k, i) => [k, v[i]])), L).fort_att },
         fort_def: { v: o => FORTC.map(k => o.x[k] || 0), f: v => derive(Object.fromEntries(FORTC.map((k, i) => [k, v[i]])), L).fort_def },
         duel_melee: { v: o => DUELC.map(k => o.x[k] || 0), f: v => duel(Object.fromEntries(DUELC.map((k, i) => [k, v[i]])), L).duel_melee },
@@ -925,7 +981,7 @@ ${panel(`<h4>Porovnanie A a B</h4>
         const grad = v => { const f0 = NL.f(v); return v.map((x, i) => { const h = Math.max(1, Math.abs(x) * 0.01); const u = v.slice(); u[i] += h; return (NL.f(u) - f0) / h; }); };
         const absV = sel => vecOf(compute(sel, L));
         const starts = [e0.map(() => 1), grad(e0), grad(absV(S))];
-        for (let i = 0; i < D; i++) starts.push(e0.map((_, j) => j === i ? 1 : 0));
+        for (let i = 0; i < Math.min(D, 11); i++) starts.push(e0.map((_, j) => j === i ? 1 : 0));
         if (key === 'luckjob') for (const l of [0.02, 0.05, 0.1, 0.2, 0.3, 0.5, 1, 2, 5]) starts.push([1, l]);
         let n = 0;
         for (const w0 of starts) {
@@ -972,7 +1028,7 @@ ${panel(`<h4>Porovnanie A a B</h4>
         $('B-' + s).innerHTML = optionsB(s);
         const it = p && ItemManager.get(p.base * 1000);
         $('Bl-' + s).innerHTML = lvlSelect('twps-Blv-' + s, p ? p.lvl : 0, !!(it && it.upgradeable));
-        $('B-' + s).onchange = e => { const b = +e.target.value; if (b) st.selB[s] = { base: b, lvl: 0 }; else delete st.selB[s]; renderSlotB(s); calc(); save(); };
+        $('B-' + s).onchange = e => { const b = +e.target.value; if (b) st.selB[s] = { base: b, lvl: lvlOwn(b) }; else delete st.selB[s]; renderSlotB(s); calc(); save(); };
         $('Blv-' + s).onchange = e => { if (st.selB[s]) st.selB[s].lvl = +e.target.value; calc(); save(); };
       }
     };
@@ -980,6 +1036,16 @@ ${panel(`<h4>Porovnanie A a B</h4>
       const p = st.selB[s]; const it = p && ItemManager.get(p.base * 1000);
       $('Bl-' + s).innerHTML = lvlSelect('twps-Blv-' + s, p ? p.lvl : 0, !!(it && it.upgradeable));
       $('Blv-' + s).onchange = e => { if (st.selB[s]) st.selB[s].lvl = +e.target.value; calc(); save(); };
+    };
+    const pct = v => `<span class="${v > 0 ? 'plus' : v < 0 ? 'minus' : 'zero'}">${v > 0 ? '+' : ''}${String(v).replace('.', ',')} %</span>`;
+    const areaHtml = ch => Object.entries(AREAS).map(([k, [icn, n, tip]]) => `<span title="${tip}"${WEIGHT[k] > 0 ? '' : ' style="opacity:.55"'}>${icn} ${n} ${pct(ch[k])}</span>`).join(' ');
+    // Z B zmiznú kusy, ktoré sa medzitým nedajú zohnať (napr. uložené zo starších verzií).
+    const dropGone = () => {
+      if (!Avail.ready()) return;
+      const out = SL.filter(sl => st.selB[sl] && gone(st.selB[sl].base)); if (!out.length) return;
+      $('optlog').innerHTML = 'Z B som vyhodil veci, ktoré sa teraz nedajú zohnať: ' + out.map(sl => esc(((ItemManager.get(st.selB[sl].base * 1000) || {}).name || '').trim())).join(', ') + '.';
+      for (const sl of out) delete st.selB[sl];
+      renderB(); calc(); save();
     };
     const calc = () => {
       const a = compute(st.selA, st.L), b = compute(st.selB, st.L);
@@ -990,23 +1056,60 @@ ${panel(`<h4>Porovnanie A a B</h4>
         h += `<tr${k === 'travel' ? ' class="main"' : ''}><td class="l">${n}</td><td>${f(a[k])}</td><td>${f(b[k])}</td><td class="${d > 0 ? 'plus' : d < 0 ? 'minus' : 'zero'}">${d > 0 ? '+' : ''}${d}${u ? ' ' + u : ''}</td></tr>`;
       }
       $('res').innerHTML = h + '</tbody>';
+      const t = Math.round(overall(a.areas, b.areas) * 10) / 10, ch = areaChange(a.areas, b.areas);
+      $('verdict').innerHTML = !Object.keys(st.selB).length ? '<b>Verdikt:</b> do B vlož kus, set alebo celé oblečenie a tu uvidíš, či je pre teba lepšie než A.'
+        : `<b>Verdikt: ${Math.abs(t) < .05 ? 'A a B sú pre teba rovnako dobré' : t > 0 ? `B je pre teba lepšie o <span class="plus">${String(t).replace('.', ',')} %</span>` : `A je pre teba lepšie, B je slabšie o <span class="minus">${String(-t).replace('.', ',')} %</span>`}.</b><div class="ar">${areaHtml(ch)}</div>`;
       $('sA').innerHTML = '<b>Sety A:</b> ' + (a.sets.join(', ') || '–');
       $('sB').innerHTML = '<b>Sety B:</b> ' + (b.sets.join(', ') || '–');
       renderDoll('A', st.selA); renderDoll('B', st.selB);
       scheduleList(); scheduleB(); equalize();
     };
 
+    // Moje veci proti A: každý kus (aj malý set), ktorý mám, sa vloží do A so svojím vylepšením a porovná sa celé oblečenie.
+    const renderMine = body => {
+      const L = st.L, a = compute(st.selA, L), f = norm(st.filter), rows = [], slots = st.slotF === 'all' ? SL : [st.slotF];
+      const usable = it => it && !(it.level > L) && !(it.characterClass && it.characterClass !== Character.charClass) && !(it.characterSex && it.characterSex !== Character.charSex);
+      const name = b => ((ItemManager.get(b * 1000) || {}).name || '').trim();
+      const tryOn = combo => { const sel = Object.assign({}, st.selA); for (const sl in combo) sel[sl] = { base: combo[sl], lvl: lvlOwn(combo[sl]) }; const c = compute(sel, L); return { combo, t: Math.round(overall(a.areas, c.areas) * 10) / 10, ch: areaChange(a.areas, c.areas) }; };
+      for (const sl of slots) for (const i of CAT.bySlot[sl]) {
+        if (!(i.base in OWNED) || !usable(ItemManager.get(i.base * 1000)) || (f && !norm(i.name).includes(f))) continue;
+        if (st.selA[sl] && st.selA[sl].base === i.base) { if (st.slotF !== 'all') rows.push({ combo: { [sl]: i.base }, t: 0, ch: areaChange(a.areas, a.areas), cur: true }); continue; }
+        rows.push(tryOn({ [sl]: i.base }));
+      }
+      for (const si of Object.values(CAT.setInfo)) {
+        const opts = {}; for (const id of si.items) { const b = baseOfId(id), it = ItemManager.get(b * 1000); if (it && b in OWNED && SL.includes(it.type) && usable(it)) (opts[it.type] = opts[it.type] || []).push(b); }
+        const ks = Object.keys(opts); if (ks.length < 2 || !ks.some(k => slots.includes(k)) || (f && !norm(si.name).includes(f))) continue;
+        let combos = [{}]; for (const k of ks) combos = combos.flatMap(c => opts[k].map(b => Object.assign({}, c, { [k]: b }))).slice(0, 16);
+        const best = combos.filter(c => ks.some(k => !st.selA[k] || st.selA[k].base !== c[k])).map(tryOn).sort((x, y) => y.t - x.t)[0];
+        if (best) rows.push(Object.assign(best, { set: si.name }));
+      }
+      rows.sort((x, y) => y.t - x.t || (y.cur ? 1 : 0) - (x.cur ? 1 : 0));
+      const show = rows.slice(0, st.limit), better = rows.filter(x => x.t > 0).length;
+      $('lt').textContent = 'Moje veci proti A – čo je lepšie nasadiť' + (st.slotF === 'all' ? '' : ' – ' + SN[st.slotF]);
+      let h = `<p style="margin:0 0 8px">${!rows.length ? 'V inventári sa nič nenašlo. Otvor raz v hre inventár a potom toto okno znova.' : better ? `Lepšie než to, čo je v A: <b>${better}</b>. ` : '<b>Nič z tvojich vecí nie je celkovo lepšie než to, čo je v A.</b> '}Hodnotí sa celé oblečenie po výmene, aj s rozbitím alebo doplnením setu.</p>`;
+      if (rows.length) h += `<table class="tw list"><colgroup><col style="width:38px"><col style="width:110px"><col><col style="width:96px"><col style="width:270px"><col style="width:96px"></colgroup><thead><tr><th>#</th><th>Slot</th><th class="l">Predmet / set</th><th>Celkovo</th><th>Po oblastiach</th><th></th></tr></thead><tbody>` + show.map((x, n) => {
+        const ks = Object.keys(x.combo);
+        return `<tr${x.cur ? ' class="cur"' : ''}><td>${n + 1}</td><td>${x.set ? `<b>Set</b> (${ks.length} ks)` : SN[ks[0]]}</td><td class="l"><div class="nm"><div class="icrow">${ks.map(k => icon(x.combo[k], lvlOwn(x.combo[k]), ks.length > 1 ? 'sm' : '')).join('')}</div><div>${x.set ? '<b>' + esc(x.set) + '</b>' : esc(name(x.combo[ks[0]])) + (lvlOwn(x.combo[ks[0]]) ? ' ★' + lvlOwn(x.combo[ks[0]]) : '')}${x.cur ? ' <b>(teraz v A)</b>' : ''}</div></div></td>` +
+          `<td>${pct(x.t)}</td><td><small>${areaHtml(x.ch)}</small></td><td>${x.cur ? '' : `<button class="btn put" data-mine="1" data-combo="${esc(JSON.stringify(x.combo))}">➜ do B</button>`}</td></tr>`;
+      }).join('') + '</tbody></table>';
+      if (rows.length > st.limit) h += `<div class="more"><button class="btn" id="twps-more">Zobraziť ďalších 40 (spolu ${rows.length})</button></div>`;
+      body.innerHTML = h; skinButtons(body); bindPops(body);
+      const more = $('more'); if (more) more.onclick = () => { st.limit += 40; renderList(); };
+    };
+
     let lt; const scheduleList = () => { clearTimeout(lt); lt = setTimeout(renderList, 60); };
     const renderList = () => {
       const box = $('list'); box.style.display = 'block';
       const key = st.sort, body = $('lb');
+      $('lvw').hidden = $('lh').hidden = st.mode === 'mine';
+      if (st.mode === 'mine') return renderMine(body);
       const what = st.mode === 'sets' ? 'celých setov' : st.mode === 'items' ? 'kusov a párov' : 'kusov aj setov';
       if (!SORTNAME[key]) { $('lt').textContent = 'Rebríček ' + what; body.innerHTML = '<i class="muted">Hore v „Zoradiť podľa“ vyber bonus (napr. Najviac zberu produktov, Najrýchlejší pohyb po mape, Najviac XP), podľa ktorého sa má rebríček zostaviť.</i>'; return; }
       $('lt').textContent = 'Rebríček ' + what + ' – ' + SORTNAME[key];
       const L = st.L, unit = NOUNIT[key] ? '' : ' %', f = norm(st.filter);
       const base = compute(st.selB, L)[key] || 0;
       const delta = sel => Math.round(((compute(sel, L)[key] || 0) - base) * 10) / 10;
-      const lvlFor = b => { const it = ItemManager.get(b * 1000); return it && it.upgradeable ? st.candLvl : 0; };
+      const lvlFor = b => lvlOwn(b, st.candLvl);
       const cands = [];
       // jednotlivé kusy
       if (st.mode !== 'sets') for (const slot of (st.slotF === 'all' ? SL : [st.slotF])) for (const i of CAT.bySlot[slot]) {
@@ -1041,19 +1144,22 @@ ${panel(`<h4>Porovnanie A a B</h4>
       }
       cands.sort((a, b) => b.d - a.d || b.own - a.own);
       const show = cands.slice(0, st.limit);
-      let h = `<table class="tw list"><colgroup><col style="width:38px"><col style="width:110px"><col><col style="width:120px"><col style="width:110px"><col style="width:96px"></colgroup><thead><tr><th>#</th><th>Slot</th><th class="l">Predmet / set</th><th title="Bonus samotného kusu alebo celého setu">Sám / set</th><th>Zmena v B</th><th></th></tr></thead><tbody>`;
+      // pri celkovom hodnotení je užitočnejšie vidieť oblasti než jedno číslo samotného kusu
+      const bAreas = compute(st.selB, L).areas;
+      const own = c => { if (key !== 'total') return c.own > 0 ? '+' + c.own + unit : '–'; const sel = Object.assign({}, st.selB), m = c.combo || { [c.slot]: c.i.base }; for (const sl in m) sel[sl] = { base: +m[sl], lvl: lvlFor(+m[sl]) }; return '<small>' + areaHtml(areaChange(bAreas, compute(sel, L).areas)) + '</small>'; };
+      let h = `<table class="tw list"><colgroup><col style="width:38px"><col style="width:110px"><col><col style="width:${key === 'total' ? 200 : 120}px"><col style="width:110px"><col style="width:96px"></colgroup><thead><tr><th>#</th><th>Slot</th><th class="l">Predmet / set</th><th title="Bonus samotného kusu alebo celého setu">${key === 'total' ? 'Po oblastiach' : 'Sám / set'}</th><th>Zmena v B</th><th></th></tr></thead><tbody>`;
       show.forEach((c, n) => {
         if (c.kind === 'set') {
           const parts = Object.entries(c.combo).map(([sl, b]) => SN[sl] + ': ' + esc(((ItemManager.get(b * 1000) || {}).name || '').trim())).join(', ');
           h += `<tr><td class="n">${n + 1}</td><td class="n"><b>Set</b> (${Object.keys(c.combo).length} ks)</td><td class="l"><div class="icrow">${Object.entries(c.combo).map(([sl, b]) => icon(b, lvlFor(b), 'sm')).join('')}</div><b>${esc(c.si.name)}</b><small class="parts">${parts}</small>${srcHtml(Object.values(c.combo).map(Number))}</td>` +
-            `<td class="n">${c.own > 0 ? '+' + c.own + unit : '–'}</td><td class="n plus">+${c.d}${unit}</td>` +
+            `<td class="n">${own(c)}</td><td class="n plus">+${c.d}${unit}</td>` +
             `<td class="n"><button class="btn put" data-combo="${esc(JSON.stringify(c.combo))}">➜ do B</button></td></tr>`;
           return;
         }
         const si = c.i.set && CAT.setInfo[c.i.set];
         const warn = (c.i.cls && c.i.cls !== Character.charClass ? ' ⚠trieda' : '') + (c.i.sex && c.i.sex !== Character.charSex ? ' ⚠pohlavie' : '') + (c.i.lvl > L ? ' (lvl ' + c.i.lvl + ')' : '');
         h += `<tr><td class="n">${n + 1}</td><td class="n">${SN[c.slot]}</td><td class="l"><div class="nm">${icon(c.i.base, lvlFor(c.i.base))}<div>${esc(c.i.name)}${warn}${si ? '<br><small style="color:#7a6a50">' + esc(si.name) + '</small>' : ''}${srcHtml([c.i.base])}</div></div></td>` +
-          `<td class="n">${c.own > 0 ? '+' + c.own + unit : '–'}</td><td class="n plus">+${c.d}${unit}</td>` +
+          `<td class="n">${own(c)}</td><td class="n plus">+${c.d}${unit}</td>` +
           `<td class="n"><button class="btn put" data-slot="${c.slot}" data-base="${c.i.base}">➜ do B</button></td></tr>`;
       });
       h += '</tbody></table>';
@@ -1066,12 +1172,12 @@ ${panel(`<h4>Porovnanie A a B</h4>
     };
 
     $('A').onchange = e => { st.A = e.target.value; renderA(); calc(); save(); };
-    $('sort').onchange = e => { st.sort = e.target.value; $('minjobw').hidden = st.sort !== 'luckjob'; $('duelw').hidden = !/^duel_/.test(st.sort); st.limit = 40; $('set').innerHTML = setOptions(st.sort, st.L, true); $('Aset').innerHTML = setOptions(st.sort, st.L); renderB(); renderList(); save(); };
+    $('sort').onchange = e => { st.sort = e.target.value; $('minjobw').hidden = st.sort !== 'luckjob'; $('duelw').hidden = !/^duel_/.test(st.sort); st.limit = 40; $('set').innerHTML = setOptions(st.sort, st.L, true); $('Aset').innerHTML = setOptions(st.sort, st.L, true); renderB(); renderList(); save(); };
     let ft; $('f').oninput = e => { clearTimeout(ft); ft = setTimeout(() => { st.filter = e.target.value; st.limit = 40; renderB(); renderList(); }, 250); };
     $('set').onchange = e => {
       const si = CAT.setInfo[e.target.value]; if (!si) return;
       for (const id of si.items) { const it = ItemManager.get(id * 1000) || ItemManager.get(id); if (!it || !SL.includes(it.type) || !allowed(it.item_base_id || Math.floor(it.item_id / 1000))) continue;
-        if (!st.selB[it.type] || !si.items.includes(st.selB[it.type].base) || st.selB[it.type]._fromSet !== si.key) st.selB[it.type] = { base: it.item_base_id || Math.floor(it.item_id / 1000), lvl: 0, _fromSet: si.key }; }
+        if (!st.selB[it.type] || !si.items.includes(st.selB[it.type].base) || st.selB[it.type]._fromSet !== si.key) { const b = it.item_base_id || Math.floor(it.item_id / 1000); st.selB[it.type] = { base: b, lvl: lvlOwn(b), _fromSet: si.key }; } }
       e.target.value = ''; renderB(); calc(); save();
     };
     $('copy').onclick = () => { st.selB = JSON.parse(JSON.stringify(st.selA)); renderB(); calc(); save(); };
@@ -1079,16 +1185,17 @@ ${panel(`<h4>Porovnanie A a B</h4>
     $('all').onchange = e => { if (e.target.value === '') return; const v = +e.target.value;
       for (const s in st.selB) { const it = ItemManager.get(st.selB[s].base * 1000); if (it && it.upgradeable) st.selB[s].lvl = v; }
       e.target.value = ''; renderB(); calc(); save(); };
-    $('L').onchange = e => { st.L = Math.max(1, +e.target.value || Character.level); $('set').innerHTML = setOptions(st.sort, st.L, true); $('Aset').innerHTML = setOptions(st.sort, st.L); paintA(); renderB(); calc(); };
+    $('L').onchange = e => { st.L = Math.max(1, +e.target.value || Character.level); $('set').innerHTML = setOptions(st.sort, st.L, true); $('Aset').innerHTML = setOptions(st.sort, st.L, true); paintA(); renderB(); calc(); };
     $('x').onclick = () => closeWin();
     $('Areset').onclick = () => { renderA(); calc(); };
     $('opt').onclick = () => { optimize('B'); };
-    $('minjob').onchange = e => { PARAM.minJob = Math.max(0, +e.target.value || 0); clearValCaches(); $('set').innerHTML = setOptions(st.sort, st.L, true); $('Aset').innerHTML = setOptions(st.sort, st.L); renderB(); calc(); save(); };
-    for (const k of ['duelT', 'duelD', 'duelR']) $(k).onchange = e => { PARAM[k] = Math.max(0, +e.target.value || 0); clearValCaches(); $('set').innerHTML = setOptions(st.sort, st.L, true); $('Aset').innerHTML = setOptions(st.sort, st.L); renderB(); renderList(); calc(); save(); };
+    $('minjob').onchange = e => { PARAM.minJob = Math.max(0, +e.target.value || 0); clearValCaches(); $('set').innerHTML = setOptions(st.sort, st.L, true); $('Aset').innerHTML = setOptions(st.sort, st.L, true); renderB(); calc(); save(); };
+    for (const k of ['duelT', 'duelD', 'duelR']) $(k).onchange = e => { PARAM[k] = Math.max(0, +e.target.value || 0); clearValCaches(); $('set').innerHTML = setOptions(st.sort, st.L, true); $('Aset').innerHTML = setOptions(st.sort, st.L, true); renderB(); renderList(); calc(); save(); };
     const refreshB = () => { st.limit = 40; $('set').innerHTML = setOptions(st.sort, st.L, true); renderB(); renderList(); };
-    w.querySelectorAll('.srcf input').forEach(cb => cb.onchange = () => { SRC[cb.dataset.src] = cb.checked; refreshB(); save(); });
+    w.querySelectorAll('#twps-weights input').forEach(i => i.onchange = () => { WEIGHT[i.dataset.w] = Math.min(10, Math.max(0, +i.value || 0)); i.value = WEIGHT[i.dataset.w]; clearValCaches(); $('Aset').innerHTML = setOptions(st.sort, st.L, true); refreshB(); calc(); save(); });
+    w.querySelectorAll('#twps-srcs input').forEach(cb => cb.onchange = () => { SRC[cb.dataset.src] = cb.checked; $('Aset').innerHTML = setOptions(st.sort, st.L, true); paintA(); refreshB(); save(); });
     // Ponuka sveta sa načíta na pozadí; keď príde, zoznamy v B a rebríček sa prepočítajú.
-    const onAvail = () => { if (document.getElementById('twps') !== w) return; $('avail').textContent = Avail.status(); $('reload').disabled = Avail.status().startsWith('⏳'); if (!$('reload').disabled) refreshB(); };
+    const onAvail = () => { if (document.getElementById('twps') !== w) return; $('avail').textContent = Avail.status(); $('reload').disabled = Avail.status().startsWith('⏳'); if (!$('reload').disabled) { $('Aset').innerHTML = setOptions(st.sort, st.L, true); paintA(); dropGone(); refreshB(); } };
     $('reload').onclick = () => Avail.update(true, onAvail);
     $('avail').textContent = Avail.status();
     $('Aopt').onclick = () => { optimize('A'); };
@@ -1096,7 +1203,7 @@ ${panel(`<h4>Porovnanie A a B</h4>
       const si = CAT.setInfo[e.target.value]; if (!si) return;
       const done = {};
       for (const id of si.items) { const it = ItemManager.get(id * 1000) || ItemManager.get(id); if (!it || !SL.includes(it.type) || done[it.type]) continue;
-        done[it.type] = 1; st.selA[it.type] = { base: it.item_base_id || Math.floor(it.item_id / 1000), lvl: 0 }; }
+        const b = it.item_base_id || Math.floor(it.item_id / 1000); if (!allowed(b)) continue; done[it.type] = 1; st.selA[it.type] = { base: b, lvl: lvlOwn(b) }; }
       e.target.value = ''; paintA(); calc();
     };
     $('Bd').onclick = e => {
@@ -1110,12 +1217,13 @@ ${panel(`<h4>Porovnanie A a B</h4>
     $('lv').onchange = e => { st.candLvl = +e.target.value; renderList(); fillB(); };
     $('lb').onclick = e => {
       const b = e.target.closest && e.target.closest('.put'); if (!b) return;
-      const put = (slot, base) => { const it = ItemManager.get(base * 1000); st.selB[slot] = { base, lvl: it && it.upgradeable ? st.candLvl : 0 }; };
+      if (b.dataset.mine) st.selB = JSON.parse(JSON.stringify(st.selA));
+      const put = (slot, base) => { st.selB[slot] = { base, lvl: lvlOwn(base, b.dataset.mine ? 0 : st.candLvl) }; };
       if (b.dataset.combo) { const c = JSON.parse(b.dataset.combo); for (const sl in c) put(sl, +c[sl]); } else put(b.dataset.slot, +b.dataset.base);
       renderB(); calc(); save();
     };
 
-    renderA(); renderB(); calc();
+    renderA(); renderB(); calc(); dropGone();
     Avail.update(false, onAvail);
   }
 
