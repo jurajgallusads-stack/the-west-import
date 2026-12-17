@@ -177,7 +177,16 @@ Keď v hľadaní vyberieš **Mesto** (napríklad spolu so Zbierkami „len to, �
 - **Ponuka: jednotlivé kusy a páry** zobrazí pod B rebríček konkrétnych predmetov a k nim aj páry a malé sety do 3 slotov (kôň + sedlo, puška + nôž) zo všetkých slotov (alebo len z jedného) zoradený podľa bonusu zvoleného v „Zoradiť“. Zobrazujú sa len kusy, ktoré B zlepšia. Pri každom kuse je jeho vlastný bonus a **Zmena v B**: o koľko sa zmení B, keď kus vložíš na jeho miesto, vrátane rozbitia alebo doplnenia setu. Tak hneď vidíš, či sa oplatí napríklad „5 kusov setu + jeden silný doplnok“. Tlačidlo **➜ do B** kus vloží, voľba **Kandidáti** určí, s akým vylepšením sa kusy porovnávajú.
 - Pri zoradení podľa bonusu ukazujú aj výbery v B pri každom predmete, o koľko by zlepšil **súčasné** B (`(teraz)` = práve zvolený kus). Kusy, ktoré bonus majú, ale B by zhoršili (napr. rozbijú set), sú v skupine **Má bonus, ale B nezlepší** so zmenou aj vlastným bonusom. Po každej zmene v B sa to prepočíta.
 - **⚡ Najlepšia kombinácia z môjho inventára** (v A): to isté, ale len z vecí, ktoré máš v inventári alebo na sebe, s ich skutočným vylepšením ★.
-- **Odkiaľ B berie predmety** (zaškrtávacie políčka hore): 🎒 môj inventár (aj to, čo máš na sebe, s tvojím vylepšením), 🏪 obchod v meste (predáva obchodník, úroveň obchodu 1–40), 🎉 eventy (Black/Western Friday, Oktoberfest, Veľká noc, Vianoce, Day of the Dead, žatva…), 🏆 špeciálne (úlohy, súťaže na fórach, sady priateľov, staré akcie ako El Gringo). Platí pre výbery v B, zoznam setov, rebríček aj ⚡ hľadanie. Pri každom predmete je značka, odkiaľ je.
+- **B ponúka iba to, čo sa dá teraz v tvojom svete zohnať.** Celý set sa ponúkne, iba ak sa dá zohnať každý jeho kus. Zdroje sa dajú zapnúť a vypnúť políčkami hore:
+  - 🎒 **mám**: inventár, veci na sebe a obsah truhlíc v inventári;
+  - 🏪 **obchod v meste**: predáva obchodník, úroveň obchodu 1–40;
+  - 🛒 **Union Pacific**: priamo v ponuke obchodu alebo u cestujúceho obchodníka;
+  - 🎁 **truhly a pytle**: truhly a vianočné pytle, ktoré sa práve predávajú v Union Pacific obchode;
+  - 🎀 **darčeky**: truhly 2018–2022 z modrých vianočných darčekov (Honba za dárky, do 7. 1. 2027 12:00). Ich zoznam a šance sú z oznámenia na fóre The West, lebo hra ukáže len časť obsahu;
+  - ⚖️ **trh**: práve v ponuke na trhu v tvojom svete, aj v truhliciach, ktoré tam niekto predáva;
+  - ⛏ **nálezy z prác** a 🚫 **nedostupné** (staré eventy, súťaže, úlohy) sú na začiatku vypnuté.
+
+  V rebríčku je pri každom kuse a sete napísané, odkiaľ je, za koľko a s akou šancou. Po prejdení myšou sa ukážu všetky zdroje každého kusu. Percento je šanca na jedno otvorenie. Keď akcia skončí, jej sety z ponuky zmiznú samy. Tlačidlo **↻ Obnoviť ponuku** načíta obchod aj trh znova.
 - **Ďalšie merania** v „Zoradiť podľa“ (aj pre ⚡ v A aj B, rátajú sa so schopnosťami tvojej postavy bez oblečenia):
   - **Šťastie + pracovné body**: najviac šťastia zo zostáv, ktoré majú aspoň zadaný počet pracovných bodov (všetky práce); hranica sa zadá hore.
   - **Boj o pevnosť – útok**: priemerný dmg na výstrel útočníka proti súperovi s obranou 100 (zásah podľa Vodcovstva, Mierenia a Skrývania, dmg zo zbrane do pevnosti, bonusu poškodenia a Vodcovstva / životov).
@@ -189,7 +198,7 @@ Keď v hľadaní vyberieš **Mesto** (napríklad spolu so Zbierkami „len to, �
 - **Celková rýchlosť pohybu** (riadok aj zoradenie „Najrýchlejší pohyb po mape“): počíta sa ako vo hre, (100 % + zviera + 1 % za každý bod jazdy na koni) × (100 % + rýchlosť z predmetov). Body jazdy aj obratnosti z oblečenia sa započítajú. Prémia a dočasné bonusy nie sú zahrnuté (násobia obe strany rovnako).
 - Výsledná tabuľka ukáže A, B a rozdiel pre rýchlosť zvieraťa, rýchlosť z predmetov, XP, zber produktov, šťastie, peniaze, regeneráciu a pracovné body, pod ňou aktívne sety s počtom kusov.
 - Počíta sa vlastnou kalkulačkou hry: bonusy na level, vylepšenia ★1–★5 (rýchlosť zvieraťa sa pri vylepšení mení inak ako ostatné bonusy) a set bonusy podľa počtu kusov.
-- Na herný server pošle najviac **jednu** požiadavku pri otvorení okna (zoznam setov v šatníku). Nič neoblieka ani nekupuje.
+- Na herný server posiela iba požiadavky na čítanie: pri otvorení okna zoznam setov v šatníku, najviac raz za 3 hodiny ponuku Union Pacific obchodu (1 požiadavka) a najviac raz za hodinu ponuku trhu (10 požiadaviek po pol sekunde). Nič neoblieka ani nekupuje.
 
 ## Porovnanie posilňovačov (samostatný skript)
 

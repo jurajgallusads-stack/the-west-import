@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         The West – porovnanie setov
 // @namespace    https://github.com/jurajgallusads-stack/the-west-import
-// @version      2.3.0
-// @description  Porovná tvoje oblečenie z hry s ľubovoľnými predmetmi pre zvolený level, vrátane vylepšení ★1–★5 a set bonusov (rýchlosť, XP, zber produktov, šťastie, peniaze, boj o pevnosť, útok v súboji chladnou aj strelnou zbraňou).
+// @version      2.4.0
+// @description  Porovná tvoje oblečenie s tým, čo sa dá v tvojom svete práve zohnať (obchody, Union Pacific, truhly, trh), pre zvolený level, vrátane vylepšení ★1–★5 a set bonusov (rýchlosť, XP, zber produktov, šťastie, peniaze, boj o pevnosť, útok v súboji chladnou aj strelnou zbraňou).
 // @match        https://*.the-west.cz/game.php*
 // @match        https://*.the-west.sk/game.php*
 // @match        https://*.the-west.net/game.php*
@@ -209,15 +209,230 @@
     return DERIVED[key] ? Math.round(((v[key] || 0) - (emptyVal(L)[key] || 0)) * 10) / 10 : (v[key] || 0);
   }
   const SORTNAME = { experience: 'XP', travel: 'celková rýchlosť pohybu', ride: 'jazda na koni', speed: 'rýchlosť z predmetov', animal: 'rýchlosť zvieraťa', drop: 'zber produktov', luck: 'šťastie', dollar: 'peniaze', job: 'pracovné body', luckjob: 'šťastie pri min. pracovných bodoch', fort_att: 'boj – útok', fort_def: 'boj – obrana', duel_melee: 'súboj – útok chladnou zbraňou', duel_fire: 'súboj – útok strelnou zbraňou', build_lp: 'stavba mesta' };
-  // ---------- odkiaľ sa predmet dá získať ----------
-  // 🎒 mám (inventár alebo na sebe) · 🏪 predáva obchodník v meste · 🎉 event (Black/Western Friday, Oktoberfest,
-  // Veľká noc, Vianoce, Day of the Dead…) · 🏆 špeciálne (úlohy, súťaže na fórach, staré akcie a ostatné).
-  const EVRE = /(19|20)\d\d|event|easter|bunny|egg|xmas|christmas|holiday|santa|snow|winter|newyear|new_year|halloween|pumpkin|ghost|valentin|cupid|heart|love|independence|dod_|dead|oktoberfest|octoberfest|okt_|wof|friday|black|bday|birthday|carnival|fair|summer|spring|autumn|harvest|soccer|football|world_?cup|anniversar|thanksgiving|patrick|season/i;
-  const srcCache = {};
-  const srcOf = base => { if (base in srcCache) return srcCache[base]; const it = ItemManager.get(base * 1000) || {};
-    // obchodníci v mestách predávajú len predmety s úrovňou obchodu 1–40; 66 a vyššie sú špeciálne (napr. sady priateľov z fór)
-    return (srcCache[base] = (it.traderlevel >= 1 && it.traderlevel <= 40 && !/achiev/i.test(it.short || '')) ? 'shop' : (EVRE.test(it.set || '') || EVRE.test(it.short || '')) ? 'event' : 'special'); };
-  const SRCTAG = { shop: '🏪', event: '🎉', special: '🏆' };
+  // ---------- odkiaľ sa predmet dá teraz získať ----------
+  // 🎒 mám (inventár, na sebe alebo v truhle v inventári) · 🏪 obchod v meste · 🛒 Union Pacific a cestujúci obchodník
+  // 🎁 truhla alebo pytel, ktoré sa práve predávajú (Vianoce a pod.) · 🎀 vianočné darčeky z prác · ⚖️ trh (práve v ponuke) · ⛏ nález z prác · 🚫 teraz sa nedá zohnať.
+  // Ponuku obchodu a trhu posiela hra pre konkrétny svet, takže zoznam platí vždy pre svet, v ktorom hráš.
+  const KINDS = {
+    inv: ['🎒', 'mám', 'Veci, ktoré máš v inventári, na sebe alebo v truhle v inventári'],
+    shop: ['🏪', 'obchod v meste', 'Bežne na kúpu u obchodníkov v mestách (úroveň obchodu 1–40)'],
+    up: ['🛒', 'Union Pacific', 'Priamo na kúpu v Union Pacific obchode alebo u cestujúceho obchodníka'],
+    chest: ['🎁', 'truhly a pytle', 'Z truhlíc a vianočných pytlov, ktoré sa teraz predávajú v Union Pacific obchode'],
+    gift: ['🎀', 'darčeky', 'Z truhlíc, ktoré môžu padnúť z vianočných darčekov nájdených pri práci (Honba za dárky, do 7. 1. 2027)'],
+    market: ['⚖️', 'trh', 'Práve v ponuke na trhu v tomto svete, aj v truhliciach, ktoré tam niekto predáva'],
+    drop: ['⛏', 'nálezy z prác', 'Vzácne predmety, ktoré sa dajú nájsť pri práci'],
+    none: ['🚫', 'nedostupné', 'Staré eventy, súťaže, úlohy a všetko, čo sa teraz v tomto svete nedá kúpiť ani nájsť']
+  };
+  const baseOf = it => it.item_base_id || Math.floor(it.item_id / 1000);
+  const baseOfId = id => Math.floor((id >= 100000 ? id : id * 1000) / 1000);
+
+  // Vianočný darček ukáže v hre iba 9 vecí a „jeden z dalších 52“. Truhly v ňom a ich šance v % sú z oznámenia
+  // Honba za dárky 2026 na fóre The West. Pri ďalšej akcii stačí pridať nový riadok.
+  const GIFTS = [{
+    base: 55049, from: Date.UTC(2026, 11, 16, 11), until: Date.UTC(2027, 0, 7, 11),
+    chests: {
+      51325: 1.5, 51326: 1.5, 51327: 1.5, 51328: 1.5, 51329: 1.5, 51815: 1.2, 51814: 1.2, 51813: 1.2, 51812: 1.2, 51811: 1.2,
+      52270: 1, 52269: 1, 52268: 1, 52267: 1, 52266: 1, 52749: .7, 52748: .7, 52747: .7, 52746: .7, 52745: .7,
+      53122: .7, 53121: .7, 53120: .7, 53119: .7, 53118: .7
+    }
+  }];
+
+  // Čo je v truhle. Hra obsah buď vypíše s percentami, alebo iba povie „všetky predmety zo sady …“;
+  // vtedy sa set nájde podľa eventu, roka a mena v názve truhly. Čo sa určiť nedá, sa nezaráta.
+  function chestResolver(all) {
+    const plain = s => String(s == null ? '' : s).replace(/<[^>]+>/g, ' ').replace(/[\u00a0\s]+/g, ' ').trim();
+    const low = s => plain(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const lines = i => [].concat(i.usebonus || []).map(plain);
+    const list = Object.values(all).filter(i => i && i.name && i.item_id === baseOf(i) * 1000).sort((a, b) => baseOf(a) - baseOf(b));
+    const isChest = i => i.type === 'yield' && i.usetype === 'use' && !i.set && lines(i).length > 0;
+    const isGear = i => SL.includes(i.type) && !isChest(i);
+    const byBase = new Map(list.map(i => [baseOf(i), i])), byName = new Map();
+    for (const i of list) { const k = low(i.name); if (!byName.has(k)) byName.set(k, []); byName.get(k).push(i); }
+    // Hra píše udalosti rôzne (octoberfest, indep_, christmas…), preto sa najprv zjednotia.
+    const eventOf = s => {
+      s = String(s || '').replace(/octoberfest/, 'oktoberfest').replace(/indep[a-z]*/, 'independence').replace(/christmas|xmas/, 'holiday')
+        .replace(/^holiday_(20\d\d)_(?=easter|independence|oktoberfest|dod)/, '$1_');
+      const m = /(easter|independence|oktoberfest|dod|holiday|valentine|western_friday|b_?day)/.exec(s), y = /20\d\d/.exec(s);
+      return m && y ? m[1] + y[0] : '';
+    };
+    // Postavy eventu: oblečenie, zviera a zbrane idú v hre za sebou. Nová postava začína pokrývkou hlavy,
+    // druhým kusom toho istého druhu, inou udalosťou alebo za truhlou predošlej postavy.
+    const chars = []; let cur = null;
+    for (const i of list) {
+      if (isChest(i)) { cur = null; continue; }
+      if (!i.set || !SL.includes(i.type)) continue;
+      const ev = eventOf(i.set), slot = i.type + (i.type === 'right_arm' ? i.sub_type : '');
+      if (!cur || (ev && cur.ev && cur.ev !== ev) || i.type === 'head' || cur.slots.has(slot) || baseOf(i) - cur.last > 6) { cur = { ev, items: [], slots: new Set(), last: 0 }; chars.push(cur); }
+      cur.ev = cur.ev || ev; cur.items.push(i); cur.slots.add(slot); cur.last = baseOf(i);
+    }
+    // Kus oblečenia, ktorý má v hre číslo mimo poradia, patrí k postave, ktorá má zvyšok jeho setu.
+    const bySet = new Map(); for (const i of list) if (i.set && SL.includes(i.type)) { if (!bySet.has(i.set)) bySet.set(i.set, []); bySet.get(i.set).push(i); }
+    for (const c of chars) for (const key of new Set(c.items.map(i => i.set))) {
+      const whole = bySet.get(key); if (c.items.filter(i => i.set === key).length < 4 || whole.length > 6) continue;
+      for (const i of whole) if (!c.items.includes(i) && !c.slots.has(i.type)) { c.items.push(i); c.slots.add(i.type); }
+    }
+    const GENERIC = /^(truhl|sad|oble|zbra|zbro|vsech|predme|poloz|obsah|jeden|jedn|event|herni|udalost|kone|konsk|sedlo|sedla|sedlem|taska|balic|krab|tato|dostan|damsk|pansk|vanoc|oktob|velik|mrtvy)/;
+    const words = s => new Set(low(s).split(/[^a-z]+/).filter(w => w.length >= 4 && !GENERIC.test(w)).map(w => w.replace(/(uv|ov[aeyoui][a-z]{0,2}|in[aeyoi]?)$/, '').slice(0, 5)));
+    for (const c of chars) { c.words = new Map(); for (const i of c.items) for (const w of words(i.name)) c.words.set(w, (c.words.get(w) || 0) + 1); }
+    // Ktoré časti výbavy truhla obsahuje („sada oblečení a zbraní“ = bez zvieraťa); null = všetko.
+    const CLOTHES = ['head', 'neck', 'body', 'belt', 'pants', 'foot'];
+    const partsOf = d => { const c = /oblecen/.test(d) || / sady (?!zbran).* a (sad[yu] )?zbran/.test(d), z = /zbran/.test(d), a = /zvir|kun|kone|sedl|lapac|panev|krys/.test(d); return c || z || a ? { c, z, a } : null; };
+    const inPart = (i, p) => !p || (CLOTHES.includes(i.type) ? p.c : /_arm$/.test(i.type) ? p.z : p.a);
+    const memo = new Map(), percent = it => lines(it).map(l => /^(\d+(?:[.,]\d+)?) ?% ?(.*)$/.exec(l)).filter(Boolean);
+    // V ktorej udalosti leží truhla bez vlastného označenia, napr. Zombie truhla v Truhle Dňa mŕtvych 2025.
+    const inside = new Map();
+    for (const i of list) if (isChest(i)) { const e = eventOf(i.short); if (e) for (const m of percent(i)) if (!inside.has(low(m[2]))) inside.set(low(m[2]), e); }
+    // → Map(predmet → šanca v %), najviac 4 truhly do hĺbky
+    function open(b, depth) {
+      if (memo.has(b)) return memo.get(b);
+      const out = new Map(); memo.set(b, out);
+      const it = byBase.get(b); if (!it || !isChest(it) || depth > 4) return out;
+      const ev = eventOf(it.short) || inside.get(low(it.name)) || '';
+      const put = (x, p) => { const k = typeof x === 'number' ? x : baseOf(x); out.set(k, Math.min(100, (out.get(k) || 0) + p)); };
+      const gift = GIFTS.find(g => g.base === b);
+      if (gift) { for (const k in gift.chests) open(+k, depth + 1).forEach((q, x) => put(x, gift.chests[k] * q / 100)); return out; }
+      // Vianočný pytel: jeden kus z truhlíc toho istého roka (v hre ležia hneď vedľa neho) alebo z plateného valentínskeho setu.
+      const bag = /^holiday_(20\d\d)_bag$/.exec(it.short || '');
+      if (bag) {
+        const p = Math.min(1, ...percent(it).map(m => parseFloat(m[1].replace(',', '.')))), found = new Set();
+        for (let k = b - 5; k <= b + 5; k++) if (k !== b && !GIFTS.some(g => g.base === k)) open(k, depth + 1).forEach((q, x) => found.add(x));
+        list.forEach(i => { if (i.set === 'valentine_' + bag[1] + '_set_1') found.add(baseOf(i)); });
+        found.forEach(x => put(x, p)); return out;
+      }
+      const listed = percent(it);
+      if (listed.length) {
+        for (const [, p, name] of listed) {
+          const found = (byName.get(low(name)) || []).filter(x => x !== it && (isGear(x) || isChest(x)));
+          if (!found.length) continue;
+          const x = found.sort((m, n) => Math.abs(baseOf(m) - b) - Math.abs(baseOf(n) - b))[0], chance = parseFloat(p.replace(',', '.'));
+          if (isChest(x)) open(baseOf(x), depth + 1).forEach((q, k) => put(k, chance * q / 100)); else put(x, chance);
+        }
+        // Truhla přátel ze salónu: hra vypíše iba prvých deväť kusov, ostatné majú rovnakú šancu a poznať ich podľa mena.
+        if (it.short === 'item_54712') for (const i of list) if (SL.includes(i.type) && /^(waupeeho|mariin[a-z]*|johnov[a-z]*|johnuv|henryho) drah|^(kun|sedlo) pro fanouska the west/.test(low(i.name)) && !out.has(baseOf(i))) put(i, 2.7);
+        return out;
+      }
+      const direct = list.filter(i => i.set && SL.includes(i.type) && i.set === 'set_' + String(it.short).replace(/_set$/, ''));
+      if (direct.length) { direct.forEach(i => put(i, 100)); return out; }
+      const mine = eventOf(it.short), inEvent = e => e ? chars.filter(c => c.ev === e) : [];
+      if (/holiday_chest/.test(it.short)) { inEvent(ev).forEach(c => c.items.forEach(i => put(i, 100))); return out; }
+      const text = low(it.name + ' ' + it.description), want = [...words(text)];
+      // Slovo, ktoré má v názve viac postáv (napr. Thunder), postavu neurčuje.
+      const has = (c, w) => (c.words.get(w) || 0) >= c.items.length * .6;
+      const named = pool => pool.filter(c => want.some(w => has(c, w) && pool.filter(o => has(o, w)).length === 1));
+      const any = c => Math.max(0, ...want.map(w => c.words.get(w) || 0));
+      // Najprv udalosť truhly, bez nej postavy s blízkym číslom a až potom udalosť truhly, v ktorej leží.
+      const near = chars.filter(c => Math.abs(c.last - b) <= 60), pools = inEvent(mine).length ? [inEvent(mine)] : [near, inEvent(ev)];
+      let hit = [];
+      for (const pool of pools) if (!hit.length) hit = named(pool);
+      for (const pool of pools) {
+        if (hit.length) break;
+        const gap = c => (b > c.last ? b - c.last : 1e6), best = [...pool].sort((x, y) => any(y) - any(x) || gap(x) - gap(y))[0];
+        if (best && (any(best) || (pool !== near && gap(best) <= 3))) hit = [best];
+      }
+      const desc = low(it.description), parts = hit.length > 1 || !desc.includes(',') ? partsOf(desc) : null;
+      hit.forEach(c => c.items.filter(i => inPart(i, parts)).forEach(i => put(i, 100)));
+      return out;
+    }
+    return b => open(b, 0);
+  }
+
+  const Avail = (() => {
+    const KEY = 'twps_avail:' + location.host, SHOP_TTL = 3 * 36e5, MARKET_TTL = 36e5, MIN_CHANCE = 2;
+    const TOWN_SHOP = { head: 'tailor', body: 'tailor', pants: 'tailor', foot: 'tailor', neck: 'general', belt: 'general', animal: 'general', yield: 'general', right_arm: 'gunsmith', left_arm: 'gunsmith' };
+    let data = lsGet(KEY, {}), map = new Map(), resolve = null, busy = false, failed = false;
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    const call = (mode, ...args) => new Promise((res, rej) => {
+      const t = setTimeout(() => rej(new Error('hra neodpovedala')), 15000);
+      (mode ? Ajax.remoteCallMode : Ajax.remoteCall).call(Ajax, ...args, r => { clearTimeout(t); if (!r || r.error) rej(new Error('hra vrátila chybu')); else res(r); });
+    });
+
+    // Union Pacific obchod: jedna požiadavka, rovnaká ako po kliknutí na SHOP.
+    async function loadShop() {
+      const r = await call(true, 'shop_trader', 'index', {}), seen = new Map();
+      const walk = (v, depth) => {
+        if (!v || typeof v !== 'object' || depth > 6) return;
+        if (v.item_id !== undefined) { if (!seen.has(v.item_id)) seen.set(v.item_id, [baseOfId(v.item_id), v.price_nuggets || 0, v.price_dollar || 0, v.price_veteran || 0, v.tab === 'trader' ? 1 : 0, v.limited_time || 0]); return; }
+        for (const k in v) walk(v[k], depth + 1);
+      };
+      walk(r.inventory, 0);
+      if (!seen.size) throw new Error('prázdna ponuka obchodu');
+      data.shop = [...seen.values()]; data.shopTs = Date.now(); lsSet(KEY, data);
+    }
+    // Trh: jedna požiadavka na druh výbavy, rovnaká ako rozbalenie druhu v Trh → Koupit. Vráti všetko, čo je v ponuke.
+    async function loadMarket() {
+      const ids = new Set();
+      for (const type of SL) {
+        const r = await call(false, 'building_market', 'search_accordion', { pattern: '', type, direction: 'SELL' });
+        for (const id of (Array.isArray(r.items) ? r.items : Object.values(r.items || {}))) ids.add(baseOfId(+id));
+        await wait(500);
+      }
+      data.market = [...ids]; data.marketTs = Date.now(); lsSet(KEY, data);
+    }
+
+    const money = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+    const add = (b, kind, text, chance) => { if (!map.has(b)) map.set(b, []); const l = map.get(b); if (!l.some(s => s.kind === kind && s.text === text)) l.push({ kind, text, chance }); };
+    const nameOf = b => ((ItemManager.get(b * 1000) || {}).name || '').trim();
+    function rebuild() {
+      map = new Map();
+      if (!resolve) resolve = chestResolver(ItemManager.getAll());
+      // Náhodné truhly so stovkami vecí sa nerátajú: kus musí mať aspoň 2 % šancu.
+      // Vianočné pytle a darčeky sú výnimka, tam sa vie presne, čo obsahujú.
+      const exact = b => GIFTS.some(g => g.base === b) || /^holiday_20\d\d_bag$/.test((ItemManager.get(b * 1000) || {}).short || '');
+      const openTo = (b, kind, text) => { const min = exact(b) ? 0 : MIN_CHANCE; resolve(b).forEach((p, x) => { if (p >= min) add(x, kind, text, p); }); };
+      const now = Date.now() / 1000;
+      for (const g of GIFTS) if (now * 1000 >= g.from && now * 1000 < g.until) openTo(g.base, 'gift', nameOf(g.base) || 'vianočný darček');
+      for (const [b, nuggets, dollar, veteran, trader, until] of (data.shop || [])) {
+        if (until && until < now) continue;
+        const price = [nuggets ? money(nuggets) + ' nuggetov' : '', dollar ? '$' + money(dollar) : '', veteran ? money(veteran) + ' veteránskych bodov' : ''].filter(Boolean).join(' / ');
+        add(b, 'up', (trader ? 'cestujúci obchodník' : 'Union Pacific') + (price ? ', ' + price : ''), 100);
+        openTo(b, 'chest', nameOf(b) + (price ? ', ' + price : ''));
+      }
+      for (const b of (data.market || [])) { add(b, 'market', 'trh', 100); openTo(b, 'market', 'trh: ' + nameOf(b)); }
+      try { for (const i of (Bag.getItemsByType('yield') || [])) if (i && i.obj) { const b = baseOfId(i.obj.item_id); openTo(b, 'inv', 'v inventári: ' + nameOf(b)); } } catch (e) { }
+      loadTowns();
+    }
+    // Ak skript „Kde kúpiť do zbierky“ pozná sortiment takmer všetkých obchodov sveta, platí ten; inak úroveň obchodu 1–40.
+    let towns = {};
+    function loadTowns() {
+      towns = {};
+      const db = lsGet('twzo:' + location.host, {}), n = ((db.towns && db.towns.list) || []).length; if (!n || !db.shops) return;
+      for (const type of ['tailor', 'general', 'gunsmith']) {
+        const keys = Object.keys(db.shops).filter(k => k.endsWith(':' + type));
+        if (keys.length >= n * .9) towns[type] = new Set(keys.flatMap(k => db.shops[k][3] || []));
+      }
+    }
+    const inTown = (it, b) => it.traderlevel >= 1 && it.traderlevel <= 40 && !/achiev/i.test(it.short || '') && (!towns[TOWN_SHOP[it.type]] || towns[TOWN_SHOP[it.type]].has(b));
+    const cache = new Map();
+    function sources(b) {
+      if (cache.has(b)) return cache.get(b);
+      const it = ItemManager.get(b * 1000) || {}, out = [...(map.get(b) || [])];
+      if (inTown(it, b)) out.push({ kind: 'shop', text: 'obchod v meste', chance: 100 });
+      if (!out.some(s => s.kind !== 'inv') && it.dropable) out.push({ kind: 'drop', text: 'nález pri práci', chance: 0 });
+      if (!out.some(s => s.kind !== 'inv')) out.push({ kind: 'none', text: 'teraz sa nedá zohnať', chance: 0 });
+      cache.set(b, out); return out;
+    }
+    const refresh = () => { cache.clear(); rebuild(); };
+
+    // Pri otvorení okna: obchod najviac raz za 3 hodiny, trh raz za hodinu (spolu najviac 11 požiadaviek, iba na čítanie).
+    async function update(force, changed) {
+      if (busy) return;
+      const shop = force || !data.shop || Date.now() - (data.shopTs || 0) > SHOP_TTL, market = force || !data.market || Date.now() - (data.marketTs || 0) > MARKET_TTL;
+      if (!shop && !market) return;
+      busy = true; failed = false; changed();
+      try { if (shop) await loadShop(); } catch (e) { failed = true; }
+      if (shop) { refresh(); changed(); }
+      try { if (market) await loadMarket(); } catch (e) { failed = true; }
+      busy = false; refresh(); changed();
+    }
+    const status = () => {
+      const at = ts => new Date(ts).toLocaleString('sk-SK', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
+      if (busy) return '⏳ Zisťujem, čo sa dá v tomto svete zohnať…';
+      const part = (n, ts) => n + ': ' + (ts ? at(ts) : 'nenačítané');
+      return (failed ? '⚠ Niečo sa nepodarilo načítať. ' : '') + part('Obchod', data.shopTs) + ' · ' + part('Trh', data.marketTs);
+    };
+    return { sources, refresh, update, status };
+  })();
+
   let OWNED = {};
   function loadOwned() {
     OWNED = {};
@@ -227,12 +442,24 @@
       try { const w = Wear.wear[sl]; if (w && w.obj) put(w.obj.item_id); } catch (e) { }
     }
   }
-  const SRC = { inv: true, shop: true, event: true, special: true };
-  const allowed = base => (SRC.inv && base in OWNED) || !!SRC[srcOf(base)];
-  const tagOf = base => (base in OWNED ? '🎒' : '') + SRCTAG[srcOf(base)];
+  const SRC = { inv: true, shop: true, up: true, chest: true, gift: true, market: true, drop: false, none: false };
+  const allowed = base => (SRC.inv && base in OWNED) || Avail.sources(base).some(s => SRC[s.kind]);
+  // Celý set sa ponúkne, iba ak sa dá zohnať každý jeho kus.
+  const setOk = si => si.items.length > 0 && si.items.every(id => { const b = baseOfId(id), it = ItemManager.get(b * 1000); return !it || !SL.includes(it.type) || allowed(b); });
+  const tagOf = base => (base in OWNED ? KINDS.inv[0] : '') + [...new Set(Avail.sources(base).map(s => KINDS[s.kind][0]))].filter(x => x !== KINDS.inv[0] || !(base in OWNED)).join('');
+  // Odkiaľ: krátky text pre rebríček (najlepší zdroj) a všetky zdroje do bubliny.
+  const ORDER = ['inv', 'shop', 'up', 'market', 'chest', 'gift', 'drop', 'none'];
+  const srcList = base => [...(base in OWNED ? [{ kind: 'inv', text: 'máš', chance: 100 }] : []), ...Avail.sources(base)]
+    .sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || b.chance - a.chance);
+  const srcText = s => KINDS[s.kind][0] + ' ' + s.text + (s.chance > 0 && s.chance < 99.5 ? ' (' + (s.chance < 2 ? s.chance.toFixed(1).replace('.', ',') : Math.round(s.chance)) + ' %)' : '');
+  const srcHtml = bases => {
+    const best = [...new Set(bases.map(b => srcText(srcList(b).filter(s => SRC[s.kind])[0] || srcList(b)[0])))];
+    const tip = bases.map(b => ((ItemManager.get(b * 1000) || {}).name || '').trim() + ': ' + srcList(b).map(srcText).join('; ')).join('\n');
+    return `<small class="from" title="${esc(tip)}">${esc(best.slice(0, 3).join(' · '))}${best.length > 3 ? ' · +' + (best.length - 3) : ''}</small>`;
+  };
   function setOptions(sort, L, filt) {
     let h = '<option value="">Načítať celý set…</option>';
-    const sets = Object.values(CAT.setInfo).filter(s => !filt || s.items.some(id => allowed(Math.floor((id >= 100000 ? id : id * 1000) / 1000))));
+    const sets = Object.values(CAT.setInfo).filter(s => !filt || setOk(s));
     if (SORTNAME[sort]) {
       const unit = NOUNIT[sort] ? '' : ' %';
       const sc = sets.map(s => [s, setValue(s.key, sort, L)]);
@@ -314,6 +541,8 @@
 #twps .srcf{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px 12px;color:#3b2a14}
 #twps .srcf label{font-weight:normal;color:#3b2a14;gap:4px;cursor:pointer}
 #twps .srcf input{margin:0;accent-color:#7a5226}
+#twps .srcf .avail{display:inline-flex;align-items:center;gap:8px;color:#5b4a35}
+#twps small.from{display:block;color:#2f5d1f;margin-top:2px}
 #twps .tb .hint{font-weight:normal;color:#6b5a40;font-size:11px}
 #twps .cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:start}
 #twps .pnl{position:relative;margin:0 0 10px;padding:12px 14px;background:#ead9b0 ${img('groupframe/groupframe_bg.jpg?12')};border:1px solid #a8885a;border-radius:5px;box-shadow:inset 0 0 8px rgba(90,60,20,.3),0 1px 0 rgba(255,255,255,.4),0 0 0 1px rgba(60,35,10,.25)}
@@ -475,7 +704,7 @@
     closeWin();
     installCss();
     const saved = lsGet('twps_state', {});
-    loadOwned(); if (saved.src) Object.assign(SRC, saved.src); if (saved.minJob != null) { PARAM.minJob = +saved.minJob || 0; clearValCaches(); }
+    loadOwned(); Avail.refresh(); if (saved.src2) Object.assign(SRC, saved.src2); if (saved.minJob != null) { PARAM.minJob = +saved.minJob || 0; clearValCaches(); }
     for (const k of ['duelT', 'duelD', 'duelR']) if (saved[k] != null) { PARAM[k] = Math.max(0, +saved[k] || 0); clearValCaches(); }
     const st = { L: Character.level, A: saved.A || '(práve oblečené)', selA: {}, selB: saved.selB || {}, sort: saved.sort || 'cat', filter: '', mode: saved.mode || 'sets', slotF: 'all', candLvl: 0, limit: 40 };
 
@@ -489,7 +718,8 @@
     <label>Zoradiť podľa <select id="twps-sort">${SORTS.map(([k, n]) => `<option value="${k}" ${k === st.sort ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
     <label id="twps-minjobw" title="Šťastie sa maximalizuje len zo zostáv, ktoré majú aspoň toľko pracovných bodov (všetky práce) z oblečenia" ${st.sort === 'luckjob' ? '' : 'hidden'}>min. pracovných bodov <input type="number" id="twps-minjob" min="0" step="10" value="${PARAM.minJob}"></label>
     <label id="twps-duelw" title="Súper, proti ktorému sa ráta útok v súboji. Odpor = Húževnatosť (proti chladnej zbrani) alebo Reflex (proti strelnej) + asi tretina druhého z nich." ${/^duel_/.test(st.sort) ? '' : 'hidden'}>súper: taktika <input type="number" id="twps-duelT" min="0" step="10" value="${PARAM.duelT}"> uhýbanie <input type="number" id="twps-duelD" min="0" step="10" value="${PARAM.duelD}"> odpor <input type="number" id="twps-duelR" min="0" step="10" value="${PARAM.duelR}"></label>
-    <span class="srcf"><b>B berie predmety:</b>${[['inv', '🎒 môj inventár'], ['shop', '🏪 obchod v meste'], ['event', '🎉 eventy'], ['special', '🏆 špeciálne']].map(([k, n]) => `<label title="${{ inv: 'Veci, ktoré máš v inventári alebo na sebe', shop: 'Bežne na kúpu u obchodníkov v mestách', event: 'Z eventov: Black/Western Friday, Oktoberfest, Veľká noc, Vianoce, Day of the Dead, žatva…', special: 'Za špeciálne úlohy, súťaže na fórach, staré akcie a ostatné' }[k]}"><input type="checkbox" data-src="${k}" ${SRC[k] ? 'checked' : ''}> ${n}</label>`).join('')}</span>
+    <span class="srcf"><b>B berie predmety:</b>${Object.entries(KINDS).map(([k, [icn, n, tip]]) => `<label title="${tip}"><input type="checkbox" data-src="${k}" ${SRC[k] ? 'checked' : ''}> ${icn} ${n}</label>`).join('')}
+      <span class="avail"><span id="twps-avail"></span> <button class="btn" id="twps-reload" title="Znova načíta ponuku Union Pacific obchodu a trhu (11 požiadaviek, iba na čítanie)">↻ Obnoviť ponuku</button></span></span>
     <button class="x" id="twps-x" hidden></button></div></div>` + `
 <div class="cols">
   ${panel(`<div class="chead"><h3>A <small>moje oblečenie (dá sa upraviť)</small></h3>
@@ -501,7 +731,7 @@
     </div>
     <div class="colin">${dollHtml('A')}<div class="slots">${slotRows('A')}</div></div>
     <div id="twps-Aoptlog" class="optlog"></div>`)}
-  ${panel(`<div class="chead"><h3>B <small>na výber (všetky predmety v hre)</small></h3>
+  ${panel(`<div class="chead"><h3>B <small>na výber (čo sa dá teraz zohnať)</small></h3>
     <div class="tools">
       <select id="twps-mode" class="full"><option value="sets" ${st.mode === 'sets' ? 'selected' : ''}>Rebríček: celé sety</option><option value="items" ${st.mode === 'items' ? 'selected' : ''}>Rebríček: jednotlivé kusy a páry (kôň + sedlo, zbrane)</option><option value="mix" ${st.mode === 'mix' ? 'selected' : ''}>Rebríček: najlepšie výmeny (kusy aj celé sety)</option></select>
       <select id="twps-set" class="full">${setOptions(st.sort, st.L, true)}</select>
@@ -551,7 +781,7 @@ ${panel(`<h4>Porovnanie A a B</h4>
       const m = Math.max(...hs.map(h => h.offsetHeight)); hs.forEach(h => h.style.minHeight = m + 'px');
     });
 
-    const save = () => lsSet('twps_state', { A: st.A, selB: st.selB, sort: st.sort, mode: st.mode, src: SRC, minJob: PARAM.minJob, duelT: PARAM.duelT, duelD: PARAM.duelD, duelR: PARAM.duelR });
+    const save = () => lsSet('twps_state', { A: st.A, selB: st.selB, sort: st.sort, mode: st.mode, src2: SRC, minJob: PARAM.minJob, duelT: PARAM.duelT, duelD: PARAM.duelD, duelR: PARAM.duelR });
 
     const paintSlotA = s => {
       const p = st.selA[s]; const it = p && ItemManager.get(p.base * 1000);
@@ -791,6 +1021,7 @@ ${panel(`<h4>Porovnanie A a B</h4>
       }
       // celé sety (všetky kusy setu naraz, pri viacerých zbraniach do jedného slotu sa vyberie najlepšia)
       for (const si of Object.values(CAT.setInfo)) {
+        if (!setOk(si)) continue;
         const opts = {};
         for (const id of si.items) { const it = ItemManager.get(id * 1000) || ItemManager.get(id); if (!it || !SL.includes(it.type) || !allowed(it.item_base_id || Math.floor(it.item_id / 1000))) continue; (opts[it.type] = opts[it.type] || []).push(it.item_base_id || Math.floor(it.item_id / 1000)); }
         const slots = Object.keys(opts); if (slots.length < 2) continue;
@@ -814,14 +1045,14 @@ ${panel(`<h4>Porovnanie A a B</h4>
       show.forEach((c, n) => {
         if (c.kind === 'set') {
           const parts = Object.entries(c.combo).map(([sl, b]) => SN[sl] + ': ' + esc(((ItemManager.get(b * 1000) || {}).name || '').trim())).join(', ');
-          h += `<tr><td class="n">${n + 1}</td><td class="n"><b>Set</b> (${Object.keys(c.combo).length} ks)</td><td class="l"><div class="icrow">${Object.entries(c.combo).map(([sl, b]) => icon(b, lvlFor(b), 'sm')).join('')}</div><b>${esc(c.si.name)}</b><small class="parts">${parts}</small></td>` +
+          h += `<tr><td class="n">${n + 1}</td><td class="n"><b>Set</b> (${Object.keys(c.combo).length} ks)</td><td class="l"><div class="icrow">${Object.entries(c.combo).map(([sl, b]) => icon(b, lvlFor(b), 'sm')).join('')}</div><b>${esc(c.si.name)}</b><small class="parts">${parts}</small>${srcHtml(Object.values(c.combo).map(Number))}</td>` +
             `<td class="n">${c.own > 0 ? '+' + c.own + unit : '–'}</td><td class="n plus">+${c.d}${unit}</td>` +
             `<td class="n"><button class="btn put" data-combo="${esc(JSON.stringify(c.combo))}">➜ do B</button></td></tr>`;
           return;
         }
         const si = c.i.set && CAT.setInfo[c.i.set];
         const warn = (c.i.cls && c.i.cls !== Character.charClass ? ' ⚠trieda' : '') + (c.i.sex && c.i.sex !== Character.charSex ? ' ⚠pohlavie' : '') + (c.i.lvl > L ? ' (lvl ' + c.i.lvl + ')' : '');
-        h += `<tr><td class="n">${n + 1}</td><td class="n">${SN[c.slot]}</td><td class="l"><div class="nm">${icon(c.i.base, lvlFor(c.i.base))}<div>${esc(c.i.name)}${warn}${si ? '<br><small style="color:#7a6a50">' + esc(si.name) + '</small>' : ''}</div></div></td>` +
+        h += `<tr><td class="n">${n + 1}</td><td class="n">${SN[c.slot]}</td><td class="l"><div class="nm">${icon(c.i.base, lvlFor(c.i.base))}<div>${esc(c.i.name)}${warn}${si ? '<br><small style="color:#7a6a50">' + esc(si.name) + '</small>' : ''}${srcHtml([c.i.base])}</div></div></td>` +
           `<td class="n">${c.own > 0 ? '+' + c.own + unit : '–'}</td><td class="n plus">+${c.d}${unit}</td>` +
           `<td class="n"><button class="btn put" data-slot="${c.slot}" data-base="${c.i.base}">➜ do B</button></td></tr>`;
       });
@@ -854,7 +1085,12 @@ ${panel(`<h4>Porovnanie A a B</h4>
     $('opt').onclick = () => { optimize('B'); };
     $('minjob').onchange = e => { PARAM.minJob = Math.max(0, +e.target.value || 0); clearValCaches(); $('set').innerHTML = setOptions(st.sort, st.L, true); $('Aset').innerHTML = setOptions(st.sort, st.L); renderB(); calc(); save(); };
     for (const k of ['duelT', 'duelD', 'duelR']) $(k).onchange = e => { PARAM[k] = Math.max(0, +e.target.value || 0); clearValCaches(); $('set').innerHTML = setOptions(st.sort, st.L, true); $('Aset').innerHTML = setOptions(st.sort, st.L); renderB(); renderList(); calc(); save(); };
-    w.querySelectorAll('.srcf input').forEach(cb => cb.onchange = () => { SRC[cb.dataset.src] = cb.checked; st.limit = 40; $('set').innerHTML = setOptions(st.sort, st.L, true); renderB(); renderList(); save(); });
+    const refreshB = () => { st.limit = 40; $('set').innerHTML = setOptions(st.sort, st.L, true); renderB(); renderList(); };
+    w.querySelectorAll('.srcf input').forEach(cb => cb.onchange = () => { SRC[cb.dataset.src] = cb.checked; refreshB(); save(); });
+    // Ponuka sveta sa načíta na pozadí; keď príde, zoznamy v B a rebríček sa prepočítajú.
+    const onAvail = () => { if (document.getElementById('twps') !== w) return; $('avail').textContent = Avail.status(); $('reload').disabled = Avail.status().startsWith('⏳'); if (!$('reload').disabled) refreshB(); };
+    $('reload').onclick = () => Avail.update(true, onAvail);
+    $('avail').textContent = Avail.status();
     $('Aopt').onclick = () => { optimize('A'); };
     $('Aset').onchange = e => {
       const si = CAT.setInfo[e.target.value]; if (!si) return;
@@ -880,6 +1116,7 @@ ${panel(`<h4>Porovnanie A a B</h4>
     };
 
     renderA(); renderB(); calc();
+    Avail.update(false, onAvail);
   }
 
   // Ikona v rade posilňovačov (vedľa remeselnej kalkulačky, triedy a prémia), rovnaký rámik ako v hre.
